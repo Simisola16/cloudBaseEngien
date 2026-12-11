@@ -311,9 +311,36 @@ export class PresenceService {
         accuracyMeters: accuracyMeters !== null ? Math.round(accuracyMeters) : null,
       };
     } else {
-      // 2. CDN / Edge proxy geo headers (Cloudflare / Vercel)
+      // 2. CDN / Edge proxy geo headers (Cloudflare / Vercel), enriched with IP geo if city/coordinates are absent
       const edge = this.extractEdgeHeaderGeo(ctx.headers);
-      if (edge) {
+      const needsIpEnrichment = !edge || edge.latitude === null || edge.longitude === null || !edge.city;
+      const ipGeo = needsIpEnrichment ? await this.lookupIpGeo(ipAddress) : null;
+
+      if (edge && edge.city && edge.latitude !== null && edge.longitude !== null) {
+        geo = {
+          country: edge.country ?? null,
+          countryCode: edge.countryCode ?? null,
+          region: edge.region ?? null,
+          city: edge.city ?? null,
+          latitude: edge.latitude ?? null,
+          longitude: edge.longitude ?? null,
+          timezone: browserTimezone,
+          locationSource: 'EDGE_HEADER',
+          accuracyMeters: null,
+        };
+      } else if (ipGeo && (ipGeo.city || ipGeo.country || ipGeo.latitude !== null)) {
+        geo = {
+          country: ipGeo.country ?? edge?.country ?? null,
+          countryCode: ipGeo.countryCode ?? edge?.countryCode ?? null,
+          region: ipGeo.region ?? edge?.region ?? null,
+          city: ipGeo.city ?? edge?.city ?? null,
+          latitude: ipGeo.latitude ?? edge?.latitude ?? null,
+          longitude: ipGeo.longitude ?? edge?.longitude ?? null,
+          timezone: browserTimezone ?? ipGeo.timezone ?? null,
+          locationSource: 'IP_GEO',
+          accuracyMeters: null,
+        };
+      } else if (edge) {
         geo = {
           country: edge.country ?? null,
           countryCode: edge.countryCode ?? null,
@@ -326,33 +353,17 @@ export class PresenceService {
           accuracyMeters: null,
         };
       } else {
-        // 3. Public IP geolocation lookup (or honest local network fallback)
-        const ipGeo = await this.lookupIpGeo(ipAddress);
-        if (ipGeo && (ipGeo.city || ipGeo.country || ipGeo.latitude !== null)) {
-          geo = {
-            country: ipGeo.country ?? null,
-            countryCode: ipGeo.countryCode ?? null,
-            region: ipGeo.region ?? null,
-            city: ipGeo.city ?? null,
-            latitude: ipGeo.latitude ?? null,
-            longitude: ipGeo.longitude ?? null,
-            timezone: browserTimezone ?? ipGeo.timezone ?? null,
-            locationSource: 'IP_GEO',
-            accuracyMeters: null,
-          };
-        } else {
-          geo = {
-            country: null,
-            countryCode: null,
-            region: null,
-            city: null,
-            latitude: null,
-            longitude: null,
-            timezone: browserTimezone,
-            locationSource: isPrivateOrLoopbackIp(ipAddress) ? 'LOCAL_NETWORK' : 'UNRESOLVED',
-            accuracyMeters: null,
-          };
-        }
+        geo = {
+          country: null,
+          countryCode: null,
+          region: null,
+          city: null,
+          latitude: null,
+          longitude: null,
+          timezone: browserTimezone,
+          locationSource: isPrivateOrLoopbackIp(ipAddress) ? 'LOCAL_NETWORK' : 'UNRESOLVED',
+          accuracyMeters: null,
+        };
       }
     }
 
