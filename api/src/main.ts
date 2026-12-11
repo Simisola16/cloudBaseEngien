@@ -31,6 +31,12 @@ async function bootstrap() {
 
   const { config } = app.get(AppConfigService);
 
+  // Trust Render / reverse-proxy headers (X-Forwarded-For, X-Forwarded-Proto) for real client IPs and Secure cookies
+  const httpInstance = app.getHttpAdapter().getInstance();
+  if (typeof httpInstance?.set === 'function') {
+    httpInstance.set('trust proxy', 1);
+  }
+
   app.use(helmet({ contentSecurityPolicy: false }));
   app.use(cookieParser());
   app.enableCors({

@@ -16,10 +16,11 @@ export class AuthController {
   ) {}
 
   private setRefreshCookie(res: Response, refreshToken: string) {
+    const isProd = this.appConfig.config.isProduction;
     res.cookie(REFRESH_COOKIE, refreshToken, {
       httpOnly: true,
-      sameSite: 'lax',
-      secure: this.appConfig.config.isProduction,
+      sameSite: isProd ? 'none' : 'lax',
+      secure: isProd,
       path: '/v1/auth',
       maxAge: this.appConfig.config.refreshTokenTtlSeconds * 1000,
     });
@@ -85,7 +86,12 @@ export class AuthController {
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(@CurrentAuth() auth: AuthContext, @Res({ passthrough: true }) res: Response) {
-    res.clearCookie(REFRESH_COOKIE, { path: '/v1/auth' });
+    const isProd = this.appConfig.config.isProduction;
+    res.clearCookie(REFRESH_COOKIE, {
+      path: '/v1/auth',
+      sameSite: isProd ? 'none' : 'lax',
+      secure: isProd,
+    });
     return this.authService.logout(auth.sessionId);
   }
 
