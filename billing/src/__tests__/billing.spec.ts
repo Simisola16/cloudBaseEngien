@@ -1,0 +1,395 @@
+import {
+  checkInstanceLimit,
+  calculateOverage,
+  priceForInterval,
+  classifyPlanChange,
+  canDowngrade,
+  resolveProviderMapping,
+  estimateMargin,
+  prorateByHours,
+  ledgerKey,
+  summarizeLedger,
+  filterNewEntries,
+  reconcileUsageCharge,
+  reconcileProviderCost,
+  interpretStripeEvent,
+  dunningAction,
+  StripeBilling,
+  FlutterwaveBilling,
+  FlutterwaveBillingError,
+  buildCloudbaseTxRef,
+  parseCloudbaseTxRef,
+  interpretFlutterwaveEvent,
+  BillingProviderUnconfiguredError,
+  WebhookSignatureError,
+} from '../index';
+import Stripe from 'stripe';
+
+const starter = {
+  maxDatabaseInstances: 1,
+  includedStorageGb: 10,
+  includedTransferGb: 100,
+  features: [],
+  backups: 'DAILY_WHERE_SUPPORTED' as const,
+  monitoring: 'BASIC' as const,
+  support: 'COMMUNITY' as const,
+  teamCollaboration: false,
+  highAvailabilityOptions: false,
+};
+const rates = { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 };
+
+describe('entitlements', () => {
+  it('enforces instance limits and treats null as unlimited', () => {
+    expect(checkInstanceLimit(starter, 0).allowed).toBe(true);
+    const blocked = checkInstanceLimit(starter, 1);
+    expect(blocked.allowed).toBe(false);
+    expect(blocked.reason).toContain('1 database instance;');
+    expect(checkInstanceLimit({ ...starter, maxDatabaseInstances: null }, 500).allowed).toBe(true);
+  });
+
+  it('computes overage charges only above included allowances', () => {
+    expect(calculateOverage(starter, rates, { storageGb: 10, transferGb: 100, instances: 1 }).totalCents).toBe(0);
+    const o = calculateOverage(starter, rates, { storageGb: 15, transferGb: 150, instances: 2 });
+    expect(o).toMatchObject({ storageOverageGb: 5, transferOverageGb: 50, extraInstances: 1, storageCents: 150, transferCents: 450, instanceCents: 1500, totalCents: 2100 });
+  });
+
+  it('does not charge overage for custom (null) allowances', () => {
+    const ent = { ...starter, includedStorageGb: null, includedTransferGb: null, maxDatabaseInstances: null };
+    expect(calculateOverage(ent, rates, { storageGb: 9999, transferGb: 9999, instances: 99 }).totalCents).toBe(0);
+  });
+
+  it('prices annual billing with the configurable discount in USD cents', () => {
+    const plan = { monthlyPriceCents: 9900, annualDiscountPercent: 17, isCustomPricing: false };
+    expect(priceForInterval(plan, 'MONTHLY').amountCents).toBe(9900);
+    const annual = priceForInterval(plan, 'ANNUAL');
+    expect(annual.amountCents).toBe(Math.round(9900 * 12 * 0.83));
+    expect(annual.effectiveMonthlyCents).toBeLessThan(9900);
+    expect(priceForInterval({ ...plan, annualDiscountPercent: 0 }, 'ANNUAL').amountCents).toBe(9900 * 12);
+  });
+
+  it('returns no price for custom enterprise plans unless a negotiated price exists', () => {
+    const ent = { monthlyPriceCents: null, annualDiscountPercent: 0, isCustomPricing: true };
+    expect(priceForInterval(ent, 'MONTHLY').amountCents).toBeNull();
+    expect(priceForInterval(ent, 'MONTHLY', 500000).amountCents).toBe(500000);
+  });
+
+  it('classifies upgrades, downgrades and enterprise changes', () => {
+    const s = { monthlyPriceCents: 2900, isCustomPricing: false };
+    const g = { monthlyPriceCents: 9900, isCustomPricing: false };
+    const e = { monthlyPriceCents: null, isCustomPricing: true };
+    expect(classifyPlanChange(s, g)).toBe('UPGRADE');
+    expect(classifyPlanChange(g, s)).toBe('DOWNGRADE');
+    expect(classifyPlanChange(s, s)).toBe('LATERAL');
+    expect(classifyPlanChange(g, e)).toBe('REQUIRES_CONTACT');
+    expect(classifyPlanChange(e, g)).toBe('DOWNGRADE');
+  });
+
+  it('blocks downgrades that would exceed the target plan limits', () => {
+    expect(canDowngrade(starter, { storageGb: 1, transferGb: 1, instances: 3 }).allowed).toBe(false);
+    expect(canDowngrade(starter, { storageGb: 1, transferGb: 1, instances: 1 }).allowed).toBe(true);
+  });
+
+  it('maps plans to provider tiers only where an administrator configured a mapping', () => {
+    const mappings = [
+      { providerCode: 'mongodb-atlas', engine: 'MONGODB' as const, providerTier: 'M10', estimatedMonthlyCostCents: 5700 },
+      { providerCode: 'aws-rds', engine: 'POSTGRESQL' as const, providerTier: 'db.t4g.micro', estimatedMonthlyCostCents: 1300 },
+    ];
+    expect(resolveProviderMapping(mappings, 'mongodb-atlas')?.providerTier).toBe('M10');
+    expect(resolveProviderMapping(mappings, 'aws-rds', 'MYSQL')).toBeUndefined();
+    expect(resolveProviderMapping(mappings, 'supabase')).toBeUndefined();
+  });
+
+  it('estimates margins and prorates provider cost', () => {
+    expect(estimateMargin(9900, 5700)).toEqual({ retailMonthlyCents: 9900, providerCostCents: 5700, marginCents: 4200, marginPercent: 42.4 });
+    expect(estimateMargin(0, 100).marginPercent).toBeNull();
+    expect(prorateByHours(7300, 73)).toBe(730);
+    expect(prorateByHours(7300, -5)).toBe(0);
+  });
+});
+
+describe('billing ledger', () => {
+  it('builds deterministic idempotency keys', () => {
+    expect(ledgerKey('invoice', 'in_123')).toBe('invoice:in_123');
+  });
+
+  it('summarizes charges, credits, refunds and provider costs separately from estimates', () => {
+    const s = summarizeLedger([
+      { type: 'SUBSCRIPTION_CHARGE', amountCents: 9900, isFinal: true },
+      { type: 'USAGE_CHARGE', amountCents: 2100, isFinal: false },
+      { type: 'USAGE_CHARGE', amountCents: 500, isFinal: true },
+      { type: 'CREDIT', amountCents: -1000, isFinal: true },
+      { type: 'REFUND', amountCents: -2000, isFinal: true },
+      { type: 'ADJUSTMENT', amountCents: 300, isFinal: true },
+      { type: 'PROVIDER_COST', amountCents: 5700, isFinal: false },
+      { type: 'INVOICE', amountCents: 12000, isFinal: true },
+    ]);
+    expect(s.netRevenueCents).toBe(9900 + 2100 + 500 + 300 - 1000 - 2000);
+    expect(s.grossMarginCents).toBe(s.netRevenueCents - 5700);
+    expect(s.estimatedCents).toBe(2100);
+    expect(s.finalizedCents).toBe(10400);
+    expect(s.creditsCents).toBe(1000);
+    expect(s.refundsCents).toBe(2000);
+  });
+
+  it('prevents double-posting when a webhook or metering run is retried', () => {
+    const candidates = [{ idempotencyKey: 'a' }, { idempotencyKey: 'b' }, { idempotencyKey: 'a' }];
+    expect(filterNewEntries(candidates, ['b'])).toEqual([{ idempotencyKey: 'a' }]);
+    expect(filterNewEntries(candidates, [])).toHaveLength(2);
+  });
+
+  it('reconciles estimated usage with final charges', () => {
+    expect(reconcileUsageCharge(2100, 2400)).toMatchObject({ deltaCents: 300, needsAdjustment: true });
+    expect(reconcileUsageCharge(2100, 2100).needsAdjustment).toBe(false);
+    expect(reconcileUsageCharge(2100, 2150, 100).needsAdjustment).toBe(false);
+  });
+
+  it('flags provider cost variances above the threshold', () => {
+    expect(reconcileProviderCost(10000, 10500).status).toBe('RECONCILED');
+    expect(reconcileProviderCost(10000, 13000)).toMatchObject({ status: 'DISPUTED', variancePercent: 30 });
+    expect(reconcileProviderCost(0, 500).status).toBe('DISPUTED');
+  });
+});
+
+describe('Stripe webhook interpretation', () => {
+  const ev = (type: string, object: Record<string, any>) => ({ id: `evt_${type}`, type, data: { object } });
+
+  it('interprets completed checkout sessions as a hint, carrying organization metadata', () => {
+    const [e] = interpretStripeEvent(ev('checkout.session.completed', { customer: 'cus_1', subscription: 'sub_1', metadata: { organizationId: 'org1', planCode: 'growth', interval: 'ANNUAL' }, payment_status: 'paid' }));
+    expect(e).toMatchObject({ type: 'CHECKOUT_COMPLETED', organizationId: 'org1', planCode: 'growth', interval: 'ANNUAL', stripeSubscriptionId: 'sub_1' });
+  });
+
+  it('maps subscription lifecycle events', () => {
+    const [sync] = interpretStripeEvent(ev('customer.subscription.updated', { id: 'sub_1', customer: 'cus_1', status: 'past_due', cancel_at_period_end: true, current_period_start: 1700000000, current_period_end: 1702592000, metadata: { organizationId: 'org1' }, items: { data: [{ price: { id: 'price_1', recurring: { interval: 'year' } } }] } }));
+    expect(sync).toMatchObject({ type: 'SUBSCRIPTION_SYNC', status: 'PAST_DUE', interval: 'ANNUAL', cancelAtPeriodEnd: true, priceId: 'price_1' });
+    const [del] = interpretStripeEvent(ev('customer.subscription.deleted', { id: 'sub_1', customer: 'cus_1', canceled_at: 1700000000 }));
+    expect(del).toMatchObject({ type: 'SUBSCRIPTION_CANCELED', stripeSubscriptionId: 'sub_1' });
+  });
+
+  it('maps successful and failed invoice payments', () => {
+    const [paid] = interpretStripeEvent(ev('invoice.paid', { id: 'in_1', customer: 'cus_1', subscription: 'sub_1', payment_intent: 'pi_1', status: 'paid', amount_due: 9900, amount_paid: 9900, currency: 'usd', status_transitions: { paid_at: 1700000000 } }));
+    expect(paid).toMatchObject({ type: 'INVOICE_PAID', status: 'PAID', amountPaidCents: 9900, currency: 'USD', paymentIntentId: 'pi_1' });
+    const [failed] = interpretStripeEvent(ev('invoice.payment_failed', { id: 'in_2', customer: 'cus_1', subscription: 'sub_1', status: 'open', amount_due: 9900, amount_paid: 0, currency: 'usd', attempt_count: 2, next_payment_attempt: 1700500000 }));
+    expect(failed).toMatchObject({ type: 'INVOICE_PAYMENT_FAILED', status: 'OPEN', attemptCount: 2 });
+  });
+
+  it('supports the newer invoice parent.subscription_details shape', () => {
+    const [e] = interpretStripeEvent(ev('invoice.paid', { id: 'in_3', customer: 'cus_1', parent: { subscription_details: { subscription: 'sub_9' } }, status: 'paid', amount_due: 100, amount_paid: 100, currency: 'usd' }));
+    expect((e as any).stripeSubscriptionId).toBe('sub_9');
+  });
+
+  it('maps refunds and ignores unrelated events', () => {
+    const [r] = interpretStripeEvent(ev('charge.refunded', { id: 'ch_1', payment_intent: 'pi_1', amount: 9900, amount_refunded: 4000, refunded: false }));
+    expect(r).toMatchObject({ type: 'CHARGE_REFUNDED', amountRefundedCents: 4000, fullyRefunded: false });
+    expect(interpretStripeEvent(ev('customer.created', {}))).toEqual([{ type: 'IGNORED', eventType: 'customer.created' }]);
+  });
+
+  it('suspends only after the configured number of failed attempts', () => {
+    expect(dunningAction(1)).toBe('RETRY');
+    expect(dunningAction(4)).toBe('SUSPEND');
+    expect(dunningAction(2, 2)).toBe('SUSPEND');
+  });
+});
+
+describe('StripeBilling', () => {
+  it('reports unconfigured state honestly and refuses to operate', async () => {
+    const billing = new StripeBilling({});
+    expect(billing.isConfigured).toBe(false);
+    await expect(billing.createPortalSession('cus_1', 'https://x')).rejects.toBeInstanceOf(BillingProviderUnconfiguredError);
+    expect(() => billing.constructEvent('{}', 'sig')).toThrow(BillingProviderUnconfiguredError);
+  });
+
+  it('verifies webhook signatures over the raw body and rejects forgeries', () => {
+    const secret = 'whsec_test_secret';
+    const billing = new StripeBilling({ secretKey: 'sk_test_dummy', webhookSecret: secret });
+    expect(billing.isWebhookConfigured).toBe(true);
+    const stripe = new Stripe('sk_test_dummy');
+    const payload = JSON.stringify({ id: 'evt_1', object: 'event', type: 'invoice.paid', data: { object: {} } });
+    const header = stripe.webhooks.generateTestHeaderString({ payload, secret });
+    expect(billing.constructEvent(payload, header).id).toBe('evt_1');
+    expect(() => billing.constructEvent(payload + ' ', header)).toThrow(WebhookSignatureError);
+    expect(() => billing.constructEvent(payload, undefined)).toThrow(WebhookSignatureError);
+    const wrong = stripe.webhooks.generateTestHeaderString({ payload, secret: 'whsec_other' });
+    expect(() => billing.constructEvent(payload, wrong)).toThrow(WebhookSignatureError);
+  });
+
+  it('creates checkout sessions through the SDK with organization metadata (mock client)', async () => {
+    const create = jest.fn().mockResolvedValue({ id: 'cs_1', url: 'https://checkout.example/cs_1' });
+    const fake = { checkout: { sessions: { create } } } as unknown as Stripe;
+    const billing = new StripeBilling({ secretKey: 'sk_test_x' }, fake);
+    const session = await billing.createCheckoutSession({ customerId: 'cus_1', priceId: 'price_1', organizationId: 'org1', planCode: 'growth', interval: 'MONTHLY', successUrl: 'https://s', cancelUrl: 'https://c', idempotencyKey: 'k1' });
+    expect(session.url).toContain('checkout');
+    const [params, opts] = create.mock.calls[0];
+    expect(params.mode).toBe('subscription');
+    expect(params.metadata).toMatchObject({ organizationId: 'org1', planCode: 'growth' });
+    expect(opts).toEqual({ idempotencyKey: 'k1' });
+  });
+
+  it('issues refunds and cancellations through the SDK (mock client)', async () => {
+    const refundCreate = jest.fn().mockResolvedValue({ id: 're_1', status: 'succeeded', amount: 500 });
+    const update = jest.fn().mockResolvedValue({});
+    const cancel = jest.fn().mockResolvedValue({});
+    const fake = { refunds: { create: refundCreate }, subscriptions: { update, cancel } } as unknown as Stripe;
+    const billing = new StripeBilling({ secretKey: 'sk_test_x' }, fake);
+    expect((await billing.createRefund({ paymentIntentId: 'pi_1', amountCents: 500 })).id).toBe('re_1');
+    await billing.cancelSubscription('sub_1', { atPeriodEnd: true });
+    expect(update).toHaveBeenCalledWith('sub_1', { cancel_at_period_end: true });
+    await billing.cancelSubscription('sub_1', { atPeriodEnd: false });
+    expect(cancel).toHaveBeenCalledWith('sub_1');
+  });
+});
+
+describe('FlutterwaveBilling (USD)', () => {
+  it('reports unconfigured honestly and refuses unconfigured operations', async () => {
+    const flw = new FlutterwaveBilling({});
+    expect(flw.isConfigured).toBe(false);
+    expect(flw.isWebhookConfigured).toBe(false);
+    await expect(
+      flw.createCheckoutLink({
+        txRef: 'cb_org1__starter__MONTHLY__123',
+        amountCents: 2900,
+        customerEmail: 'dev@example.com',
+        customerName: 'Dev',
+        organizationId: 'org1',
+        planCode: 'starter',
+        planName: 'Starter',
+        interval: 'MONTHLY',
+        redirectUrl: 'https://cloudbase.example/dashboard/billing',
+      }),
+    ).rejects.toThrow(FlutterwaveBillingError);
+  });
+
+  it('verifies verif-hash webhook signatures in constant time and rejects forgeries', () => {
+    const flw = new FlutterwaveBilling({
+      secretKey: 'FLWSECK_TEST-mock',
+      webhookSecretHash: 'cb_flw_wh_secret_12345',
+    });
+    expect(flw.verifyWebhookSignature('cb_flw_wh_secret_12345')).toBe(true);
+    expect(() => flw.verifyWebhookSignature('wrong_hash')).toThrow(FlutterwaveBillingError);
+    expect(() => flw.verifyWebhookSignature(undefined)).toThrow(FlutterwaveBillingError);
+  });
+
+  it('creates USD payment plans, hosted checkout links, verifies transactions, cancels and refunds via API', async () => {
+    const calls: Array<{ url: string; method?: string; body?: any }> = [];
+    const mockFetch = jest.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      calls.push({ url, method: init?.method, body: init?.body ? JSON.parse(String(init.body)) : undefined });
+
+      if (url.endsWith('/payment-plans')) {
+        return new Response(
+          JSON.stringify({ status: 'success', data: { id: 8821, name: 'Cloudbase Growth Monthly', amount: 99, interval: 'monthly', currency: 'USD' } }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/payments')) {
+        return new Response(
+          JSON.stringify({ status: 'success', data: { link: 'https://checkout.flutterwave.com/v3/hosted/pay/abc123' } }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/transactions/9001/verify')) {
+        return new Response(
+          JSON.stringify({
+            status: 'success',
+            data: {
+              id: 9001,
+              tx_ref: 'cb_org_1__growth__MONTHLY__n1',
+              flw_ref: 'FLW-MOCK-9001',
+              status: 'successful',
+              amount: 99,
+              currency: 'USD',
+              customer: { email: 'owner@acme.dev', name: 'Acme Owner' },
+              meta: { organizationId: 'org_1', planCode: 'growth', interval: 'MONTHLY' },
+              created_at: '2026-12-10T12:00:00Z',
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.includes('/subscriptions/551/cancel')) {
+        return new Response(JSON.stringify({ status: 'success', data: { status: 'cancelled' } }), { status: 200 });
+      }
+      if (url.includes('/transactions/9001/refund')) {
+        return new Response(
+          JSON.stringify({ status: 'success', data: { id: 777, amount_refunded: 99, status: 'completed' } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ status: 'error', message: 'Not found' }), { status: 404 });
+    });
+
+    const flw = new FlutterwaveBilling({
+      secretKey: 'FLWSECK_TEST-mock',
+      webhookSecretHash: 'secret_hash',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const plan = await flw.createPaymentPlan({ name: 'Cloudbase Growth Monthly', amountCents: 9900, interval: 'MONTHLY' });
+    expect(plan.id).toBe('8821');
+    expect(plan.currency).toBe('USD');
+
+    const txRef = buildCloudbaseTxRef('org_1', 'growth', 'MONTHLY', 'n1');
+    expect(parseCloudbaseTxRef(txRef)).toEqual({ organizationId: 'org_1', planCode: 'growth', interval: 'MONTHLY' });
+
+    const checkout = await flw.createCheckoutLink({
+      txRef,
+      amountCents: 9900,
+      customerEmail: 'owner@acme.dev',
+      customerName: 'Acme Owner',
+      organizationId: 'org_1',
+      planCode: 'growth',
+      planName: 'Growth',
+      interval: 'MONTHLY',
+      paymentPlanId: plan.id,
+      redirectUrl: 'https://cloudbase.example/dashboard/billing',
+    });
+    expect(checkout.url).toContain('checkout.flutterwave.com');
+    expect(calls[1].body.currency).toBe('USD');
+    expect(calls[1].body.amount).toBe(99);
+    expect(calls[1].body.payment_plan).toBe('8821');
+
+    const verified = await flw.verifyTransaction('9001');
+    expect(verified.status).toBe('successful');
+    expect(verified.amountCents).toBe(9900);
+    expect(verified.currency).toBe('USD');
+
+    const cancel = await flw.cancelSubscription('551');
+    expect(cancel.canceled).toBe(true);
+
+    const refund = await flw.createRefund({ transactionId: '9001', amountCents: 9900 });
+    expect(refund.id).toBe('777');
+    expect(refund.amount).toBe(9900);
+  });
+
+  it('interprets Flutterwave charge.completed and subscription.cancelled webhook payloads', () => {
+    const ok = interpretFlutterwaveEvent({
+      event: 'charge.completed',
+      data: {
+        id: 4242,
+        tx_ref: 'cb_org_9__starter__MONTHLY__xyz',
+        amount: 29,
+        currency: 'USD',
+        status: 'successful',
+        customer: { email: 'user@example.com' },
+      },
+    });
+    expect(ok.type).toBe('CHARGE_SUCCEEDED');
+    if (ok.type === 'CHARGE_SUCCEEDED') {
+      expect(ok.organizationId).toBe('org_9');
+      expect(ok.planCode).toBe('starter');
+      expect(ok.amountCents).toBe(2900);
+      expect(ok.currency).toBe('USD');
+    }
+
+    const failed = interpretFlutterwaveEvent({
+      event: 'charge.completed',
+      data: { id: 4243, tx_ref: 'cb_org_9__starter__MONTHLY__xyz2', amount: 29, currency: 'USD', status: 'failed' },
+    });
+    expect(failed.type).toBe('CHARGE_FAILED');
+
+    const canceled = interpretFlutterwaveEvent({
+      event: 'subscription.cancelled',
+      data: { id: 551, customer: { email: 'user@example.com' } },
+    });
+    expect(canceled.type).toBe('SUBSCRIPTION_CANCELED');
+  });
+});

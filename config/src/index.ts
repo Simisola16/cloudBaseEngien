@@ -1,0 +1,206 @@
+import { z } from 'zod';
+
+/**
+ * Environment validation. Core settings are mandatory (and strength-checked in
+ * staging/production); provider settings are optional because an unconfigured
+ * provider is reported honestly as UNCONFIGURED instead of being faked.
+ */
+
+const empty = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+const optionalString = z.preprocess(empty, z.string().optional());
+
+const envSchema = z.object({
+  APP_ENV: z.preprocess(empty, z.enum(['development', 'staging', 'production', 'test']).default('development')),
+  NODE_ENV: z.preprocess(empty, z.string().default('development')),
+  PORT: z.preprocess(empty, z.coerce.number().int().positive().default(4000)),
+  API_PUBLIC_URL: z.preprocess(empty, z.string().url().default('http://localhost:4000')),
+  WEB_PUBLIC_URL: z.preprocess(empty, z.string().url().default('http://localhost:3000')),
+  CORS_ORIGIN: z.preprocess(empty, z.string().default('http://localhost:3000')),
+
+  DATABASE_URL: optionalString,
+  REDIS_URL: optionalString,
+
+  AUTH_SECRET: optionalString,
+  AUTH_URL: optionalString,
+  ACCESS_TOKEN_TTL_SECONDS: z.preprocess(empty, z.coerce.number().int().positive().default(900)),
+  REFRESH_TOKEN_TTL_SECONDS: z.preprocess(empty, z.coerce.number().int().positive().default(2592000)),
+  ENCRYPTION_MASTER_KEY: optionalString,
+
+  PAYMENT_PROVIDER: z.preprocess(empty, z.enum(['flutterwave', 'stripe']).default('flutterwave')),
+
+  FLUTTERWAVE_SECRET_KEY: optionalString,
+  FLUTTERWAVE_PUBLIC_KEY: optionalString,
+  FLUTTERWAVE_ENCRYPTION_KEY: optionalString,
+  FLUTTERWAVE_WEBHOOK_SECRET_HASH: optionalString,
+
+  STRIPE_SECRET_KEY: optionalString,
+  STRIPE_PUBLISHABLE_KEY: optionalString,
+  STRIPE_WEBHOOK_SECRET: optionalString,
+
+  MONGODB_ATLAS_CLIENT_ID: optionalString,
+  MONGODB_ATLAS_CLIENT_SECRET: optionalString,
+
+  SUPABASE_ACCESS_TOKEN: optionalString,
+  SUPABASE_ORGANIZATION_SLUG: optionalString,
+
+  AWS_ACCESS_KEY_ID: optionalString,
+  AWS_SECRET_ACCESS_KEY: optionalString,
+  AWS_REGION: optionalString,
+
+  CLOUDFLARE_ACCOUNT_ID: optionalString,
+  CLOUDFLARE_ACCESS_KEY_ID: optionalString,
+  CLOUDFLARE_SECRET_ACCESS_KEY: optionalString,
+  STORAGE_BUCKET: optionalString,
+
+  EMAIL_PROVIDER_API_KEY: optionalString,
+  EMAIL_FROM: z.preprocess(empty, z.string().default('Cloudbase <no-reply@example.com>')),
+
+  OTEL_EXPORTER_OTLP_ENDPOINT: optionalString,
+  LOG_LEVEL: z.preprocess(empty, z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info')),
+
+  SEED_SUPER_ADMIN_EMAIL: optionalString,
+  SEED_SUPER_ADMIN_PASSWORD: optionalString,
+});
+
+export type RawEnv = z.infer<typeof envSchema>;
+
+export interface CloudbaseConfig {
+  env: RawEnv['APP_ENV'];
+  isProduction: boolean;
+  isDevelopment: boolean;
+  isTest: boolean;
+  port: number;
+  apiPublicUrl: string;
+  webPublicUrl: string;
+  corsOrigins: string[];
+  databaseUrl: string;
+  redisUrl?: string;
+  authSecret: string;
+  accessTokenTtlSeconds: number;
+  refreshTokenTtlSeconds: number;
+  encryptionMasterKey: string;
+  paymentProvider: 'flutterwave' | 'stripe';
+  flutterwave: { secretKey?: string; publicKey?: string; encryptionKey?: string; webhookSecretHash?: string };
+  stripe: { secretKey?: string; publishableKey?: string; webhookSecret?: string };
+  atlas: { clientId?: string; clientSecret?: string };
+  supabase: { accessToken?: string; organizationSlug?: string };
+  aws: { accessKeyId?: string; secretAccessKey?: string; region?: string };
+  cloudflare: { accountId?: string; accessKeyId?: string; secretAccessKey?: string; bucket?: string };
+  email: { apiKey?: string; from: string };
+  otlpEndpoint?: string;
+  logLevel: string;
+  /** Diagnostic flags. "Configured" means credentials are present, NOT that they were verified live. */
+  flags: {
+    paymentProvider: 'flutterwave' | 'stripe';
+    isFlutterwaveConfigured: boolean;
+    isFlutterwaveWebhookConfigured: boolean;
+    isStripeConfigured: boolean;
+    isStripeWebhookConfigured: boolean;
+    isAtlasConfigured: boolean;
+    isSupabaseConfigured: boolean;
+    isAwsRdsConfigured: boolean;
+    isR2Configured: boolean;
+    isRedisConfigured: boolean;
+    isEmailConfigured: boolean;
+    isTelemetryConfigured: boolean;
+  };
+}
+
+export class ConfigValidationError extends Error {
+  constructor(public readonly issues: string[]) {
+    super(`Invalid Cloudbase configuration:\n - ${issues.join('\n - ')}`);
+    this.name = 'ConfigValidationError';
+  }
+}
+
+const WEAK_SECRETS = new Set(['changeme', 'secret', 'password', 'dev-secret', 'development']);
+
+function checkSecretStrength(name: string, value: string | undefined, strict: boolean, issues: string[]): void {
+  if (!value) {
+    issues.push(`${name} is required`);
+    return;
+  }
+  if (strict && (value.length < 32 || WEAK_SECRETS.has(value.toLowerCase()))) {
+    issues.push(`${name} must be at least 32 characters and not a well-known placeholder in staging/production`);
+  }
+}
+
+export function loadConfig(source: Record<string, string | undefined> = process.env): CloudbaseConfig {
+  const parsed = envSchema.safeParse(source);
+  if (!parsed.success) {
+    throw new ConfigValidationError(parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`));
+  }
+  const e = parsed.data;
+  const strict = e.APP_ENV === 'production' || e.APP_ENV === 'staging';
+  const issues: string[] = [];
+
+  if (!e.DATABASE_URL) issues.push('DATABASE_URL is required');
+  checkSecretStrength('AUTH_SECRET', e.AUTH_SECRET, strict, issues);
+  checkSecretStrength('ENCRYPTION_MASTER_KEY', e.ENCRYPTION_MASTER_KEY, strict, issues);
+  if (strict && !e.REDIS_URL) issues.push('REDIS_URL is required in staging/production (provisioning queue)');
+  if (e.APP_ENV === 'production' && e.CORS_ORIGIN.includes('localhost')) {
+    issues.push('CORS_ORIGIN must not reference localhost in production');
+  }
+  if (e.APP_ENV === 'production' && (e.STRIPE_SECRET_KEY ?? '').startsWith('sk_test_')) {
+    issues.push('STRIPE_SECRET_KEY is a test-mode key; production requires live keys');
+  }
+  if (e.APP_ENV === 'production' && (e.FLUTTERWAVE_SECRET_KEY ?? '').startsWith('FLWSECK_TEST')) {
+    issues.push('FLUTTERWAVE_SECRET_KEY is a test-mode key; production requires live keys');
+  }
+  if (issues.length > 0) throw new ConfigValidationError(issues);
+
+  return {
+    env: e.APP_ENV,
+    isProduction: e.APP_ENV === 'production',
+    isDevelopment: e.APP_ENV === 'development',
+    isTest: e.APP_ENV === 'test',
+    port: e.PORT,
+    apiPublicUrl: e.API_PUBLIC_URL,
+    webPublicUrl: e.WEB_PUBLIC_URL,
+    corsOrigins: e.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+    databaseUrl: e.DATABASE_URL as string,
+    redisUrl: e.REDIS_URL,
+    authSecret: e.AUTH_SECRET as string,
+    accessTokenTtlSeconds: e.ACCESS_TOKEN_TTL_SECONDS,
+    refreshTokenTtlSeconds: e.REFRESH_TOKEN_TTL_SECONDS,
+    encryptionMasterKey: e.ENCRYPTION_MASTER_KEY as string,
+    paymentProvider: e.PAYMENT_PROVIDER,
+    flutterwave: {
+      secretKey: e.FLUTTERWAVE_SECRET_KEY,
+      publicKey: e.FLUTTERWAVE_PUBLIC_KEY,
+      encryptionKey: e.FLUTTERWAVE_ENCRYPTION_KEY,
+      webhookSecretHash: e.FLUTTERWAVE_WEBHOOK_SECRET_HASH,
+    },
+    stripe: {
+      secretKey: e.STRIPE_SECRET_KEY,
+      publishableKey: e.STRIPE_PUBLISHABLE_KEY,
+      webhookSecret: e.STRIPE_WEBHOOK_SECRET,
+    },
+    atlas: { clientId: e.MONGODB_ATLAS_CLIENT_ID, clientSecret: e.MONGODB_ATLAS_CLIENT_SECRET },
+    supabase: { accessToken: e.SUPABASE_ACCESS_TOKEN, organizationSlug: e.SUPABASE_ORGANIZATION_SLUG },
+    aws: { accessKeyId: e.AWS_ACCESS_KEY_ID, secretAccessKey: e.AWS_SECRET_ACCESS_KEY, region: e.AWS_REGION },
+    cloudflare: {
+      accountId: e.CLOUDFLARE_ACCOUNT_ID,
+      accessKeyId: e.CLOUDFLARE_ACCESS_KEY_ID,
+      secretAccessKey: e.CLOUDFLARE_SECRET_ACCESS_KEY,
+      bucket: e.STORAGE_BUCKET,
+    },
+    email: { apiKey: e.EMAIL_PROVIDER_API_KEY, from: e.EMAIL_FROM },
+    otlpEndpoint: e.OTEL_EXPORTER_OTLP_ENDPOINT,
+    logLevel: e.LOG_LEVEL,
+    flags: {
+      paymentProvider: e.PAYMENT_PROVIDER,
+      isFlutterwaveConfigured: Boolean(e.FLUTTERWAVE_SECRET_KEY),
+      isFlutterwaveWebhookConfigured: Boolean(e.FLUTTERWAVE_SECRET_KEY && e.FLUTTERWAVE_WEBHOOK_SECRET_HASH),
+      isStripeConfigured: Boolean(e.STRIPE_SECRET_KEY),
+      isStripeWebhookConfigured: Boolean(e.STRIPE_SECRET_KEY && e.STRIPE_WEBHOOK_SECRET),
+      isAtlasConfigured: Boolean(e.MONGODB_ATLAS_CLIENT_ID && e.MONGODB_ATLAS_CLIENT_SECRET),
+      isSupabaseConfigured: Boolean(e.SUPABASE_ACCESS_TOKEN),
+      isAwsRdsConfigured: Boolean(e.AWS_REGION && ((e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || false)),
+      isR2Configured: Boolean(e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_ACCESS_KEY_ID && e.CLOUDFLARE_SECRET_ACCESS_KEY),
+      isRedisConfigured: Boolean(e.REDIS_URL),
+      isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY),
+      isTelemetryConfigured: Boolean(e.OTEL_EXPORTER_OTLP_ENDPOINT),
+    },
+  };
+}

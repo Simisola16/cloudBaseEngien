@@ -1,0 +1,37 @@
+{
+  "name": "cloudbase-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudbase Control Plane Backend Engine — NestJS REST API, BullMQ Workers, Prisma PostgreSQL Schema, Multi-Provider Adapters, and Flutterwave USD Billing.",
+  "engines": {
+    "node": ">=20"
+  },
+  "workspaces": [
+    "shared",
+    "config",
+    "security",
+    "auth",
+    "database",
+    "providers",
+    "billing",
+    "api",
+    "worker"
+  ],
+  "scripts": {
+    "build:packages": "npm run build -w @cloudbase/shared -w @cloudbase/config -w @cloudbase/security -w @cloudbase/auth -w @cloudbase/database -w @cloudbase/providers -w @cloudbase/billing",
+    "build:api": "npm run build -w @cloudbase/api",
+    "build:worker": "npm run build -w @cloudbase/worker",
+    "build": "npm run build:packages && npm run build:api && npm run build:worker",
+    "db:generate": "npm run generate -w @cloudbase/database",
+    "db:validate": "npm run validate -w @cloudbase/database",
+    "db:migrate:deploy": "npm run migrate:deploy -w @cloudbase/database",
+    "db:seed": "npm run seed -w @cloudbase/database",
+    "start:api": "node api/dist/main.js",
+    "start:worker": "node worker/dist/index.js",
+    "test": "npm run test -w @cloudbase/security -w @cloudbase/auth -w @cloudbase/providers -w @cloudbase/billing -w @cloudbase/api"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "~5.8.3"
+  }
+}

@@ -1,0 +1,1092 @@
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { annualPriceCents, buildPaginationMeta, normalizePagination, planInputSchema, UserRole } from '@cloudbase/shared';
+import { estimateMargin, ledgerKey, priceForInterval } from '@cloudbase/billing';
+import { sanitizePlainText } from '@cloudbase/security';
+import {
+  CurrentAuth,
+  RequirePermissions,
+  RequireRoles,
+  type AuthContext,
+  type AuthedRequest,
+} from '../common/auth.guard';
+import { PrismaService } from '../common/prisma.service';
+import { AppConfigService } from '../common/config.service';
+import { ProviderRuntimeService } from '../common/provider-runtime.service';
+import { QueueService } from '../common/queue.service';
+import { AuditService } from '../audit/audit.service';
+import { AppError } from '../common/errors';
+import { paginated } from '../common/envelope';
+import { computePresenceStatus } from '../presence/presence.service';
+
+@ApiTags('Admin')
+@ApiBearerAuth()
+@RequireRoles(UserRole.SUPPORT_AGENT, UserRole.PLATFORM_ADMIN, UserRole.SUPER_ADMIN)
+@Controller('admin')
+export class AdminController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly appConfig: AppConfigService,
+    private readonly runtime: ProviderRuntimeService,
+    private readonly queue: QueueService,
+    private readonly audit: AuditService,
+  ) {}
+
+  // ────────────────────────── Overview ──────────────────────────
+
+  @Get('overview')
+  @RequirePermissions('admin:read')
+  async overview() {
+    const since30d = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000);
+
+    const [
+      totalCustomers,
+      newRegistrations30d,
+      activeSubscriptions,
+      activeDeployments,
+      provisioningFailures24h,
+      providers,
+      paidInvoices,
+      providerCosts,
+      recentActivity,
+    ] = await Promise.all([
+      this.prisma.user.count({ where: { deletedAt: null } }),
+      this.prisma.user.count({ where: { deletedAt: null, createdAt: { gte: since30d } } }),
+      this.prisma.subscription.findMany({ where: { status: { in: ['ACTIVE', 'TRIALING'] } }, include: { plan: true } }),
+      this.prisma.databaseInstance.count({ where: { status: 'ACTIVE', deletedAt: null } }),
+      this.prisma.deploymentJob.count({ where: { status: 'FAILED', createdAt: { gte: since24h } } }),
+      this.prisma.provider.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.invoice.findMany({ where: { status: 'PAID' }, orderBy: { paidAt: 'asc' }, take: 500 }),
+      this.prisma.providerCost.findMany({ orderBy: { periodStart: 'asc' }, take: 500 }),
+      this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 15 }),
+    ]);
+
+    const mrrCents = activeSubscriptions.reduce((acc, sub) => {
+      const price = priceForInterval(
+        {
+          monthlyPriceCents: sub.plan.monthlyPriceCents,
+          annualDiscountPercent: Number(sub.plan.annualDiscountPercent),
+          isCustomPricing: sub.plan.isCustomPricing,
+        },
+        sub.interval as 'MONTHLY' | 'ANNUAL',
+        sub.customPriceCents,
+      );
+      return acc + (price.effectiveMonthlyCents ?? 0);
+    }, 0);
+
+    const providerHealth = await Promise.all(
+      providers.map(async (p) => ({
+        code: p.code,
+        name: p.name,
+        isEnabled: p.isEnabled,
+        healthStatus: p.healthStatus,
+        availability: await this.runtime.computeAvailability(p),
+        lastHealthCheckAt: p.lastHealthCheckAt,
+      })),
+    );
+
+    const revByMonth = new Map<string, number>();
+    for (const inv of paidInvoices) {
+      const m = (inv.paidAt ?? inv.createdAt).toISOString().slice(0, 7);
+      revByMonth.set(m, (revByMonth.get(m) ?? 0) + inv.amountPaidCents);
+    }
+    const costByMonth = new Map<string, number>();
+    for (const c of providerCosts) {
+      const m = c.periodStart.toISOString().slice(0, 7);
+      costByMonth.set(m, (costByMonth.get(m) ?? 0) + c.amountCents);
+    }
+
+    return {
+      totalCustomers,
+      activeSubscriptions: activeSubscriptions.length,
+      mrrCents,
+      newRegistrations30d,
+      activeDeployments,
+      provisioningFailures24h,
+      providerHealth,
+      revenueSeries: [...revByMonth.entries()].map(([month, revenueCents]) => ({ month, revenueCents })),
+      costSeries: [...costByMonth.entries()].map(([month, providerCostCents]) => ({ month, providerCostCents })),
+      recentActivity,
+    };
+  }
+
+  // ────────────────────────── Customers ──────────────────────────
+
+  @Get('customers')
+  @RequirePermissions('admin:read')
+  async listCustomers(
+    @Query('search') search?: string,
+    @Query('status') status?: string,
+    @Query('page') page?: string,
+    @Query('pageSize') pageSize?: string,
+  ) {
+    const p = normalizePagination({ page: Number(page), pageSize: Number(pageSize) });
+    const where: Record<string, unknown> = {
+      deletedAt: null,
+      ...(status ? { status } : {}),
+      ...(search
+        ? {
+            OR: [
+              { email: { contains: search, mode: 'insensitive' } },
+              { name: { contains: search, mode: 'insensitive' } },
+            ],
+          }
+        : {}),
+    };
+    const [rows, total] = await Promise.all([
+      this.prisma.user.findMany({
+        where: where as never,
+        select: {
+          id: true,
+          email: true,
+          name: true,
+          role: true,
+          status: true,
+          mfaEnabled: true,
+          emailVerifiedAt: true,
+          suspendedReason: true,
+          lastLoginAt: true,
+          createdAt: true,
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: p.skip,
+        take: p.take,
+      }),
+      this.prisma.user.count({ where: where as never }),
+    ]);
+
+    const userIds = rows.map((r) => r.id);
+    const sessions = userIds.length
+      ? await this.prisma.session.findMany({
+          where: { userId: { in: userIds } },
+          orderBy: { lastUsedAt: 'desc' },
+        })
+      : [];
+    const latestSessionByUser = new Map<string, (typeof sessions)[number]>();
+    const toMs = (d: Date | string | null | undefined) => (d ? new Date(d).getTime() : 0);
+    for (const s of sessions) {
+      const prev = latestSessionByUser.get(s.userId);
+      const sTime = toMs(s.lastHeartbeatAt ?? s.lastUsedAt ?? s.createdAt);
+      const prevTime = prev ? toMs(prev.lastHeartbeatAt ?? prev.lastUsedAt ?? prev.createdAt) : -1;
+      if (!prev || sTime > prevTime) {
+        latestSessionByUser.set(s.userId, s);
+      }
+    }
+
+    const nowMs = Date.now();
+    const enriched = rows.map((row) => {
+      const s = latestSessionByUser.get(row.id);
+      return {
+        ...row,
+        location: s
+          ? {
+              presenceStatus: computePresenceStatus(s.lastHeartbeatAt, s.revokedAt, nowMs),
+              ipAddress: s.ipAddress ?? null,
+              city: s.city ?? null,
+              region: s.region ?? null,
+              country: s.country ?? null,
+              countryCode: s.countryCode ?? null,
+              latitude: s.latitude ?? null,
+              longitude: s.longitude ?? null,
+              timezone: s.timezone ?? null,
+              locationSource: s.locationSource ?? null,
+              currentPath: s.currentPath ?? null,
+              lastHeartbeatAt: s.lastHeartbeatAt ? s.lastHeartbeatAt.toISOString() : null,
+            }
+          : {
+              presenceStatus: 'OFFLINE',
+              ipAddress: null,
+              city: null,
+              region: null,
+              country: null,
+              countryCode: null,
+              latitude: null,
+              longitude: null,
+              timezone: null,
+              locationSource: null,
+              currentPath: null,
+              lastHeartbeatAt: null,
+            },
+      };
+    });
+
+    return paginated(enriched, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @Get('customers/:id')
+  @RequirePermissions('admin:read')
+  async getCustomer(@Param('id') id: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id },
+      select: {
+        id: true,
+        email: true,
+        name: true,
+        role: true,
+        status: true,
+        mfaEnabled: true,
+        emailVerifiedAt: true,
+        suspendedAt: true,
+        suspendedReason: true,
+        lastLoginAt: true,
+        createdAt: true,
+        memberships: { include: { organization: { include: { subscriptions: { include: { plan: true } } } } } },
+        ticketsCreated: { orderBy: { createdAt: 'desc' }, take: 20 },
+      },
+    });
+    if (!user) throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+    const orgIds = user.memberships.map((m) => m.organizationId);
+    const [deployments, invoices] = await Promise.all([
+      this.prisma.databaseInstance.findMany({
+        where: { organizationId: { in: orgIds }, deletedAt: null },
+        select: { id: true, name: true, engine: true, region: true, status: true, createdAt: true, provider: { select: { code: true, name: true } } },
+      }),
+      this.prisma.invoice.findMany({ where: { organizationId: { in: orgIds } }, orderBy: { createdAt: 'desc' }, take: 20 }),
+    ]);
+    return { user, deployments, invoices };
+  }
+
+  @Post('customers/:id/suspend')
+  @RequirePermissions('admin:write')
+  async suspendCustomer(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @Req() req: AuthedRequest,
+  ) {
+    const reason = sanitizePlainText(body?.reason ?? '', 500);
+    if (reason.length < 5) {
+      throw new AppError('VALIDATION_FAILED', 'A mandatory audit reason (min 5 characters) is required to suspend an account.', HttpStatus.BAD_REQUEST);
+    }
+    const target = await this.prisma.user.findUnique({ where: { id } });
+    if (!target) throw new AppError('NOT_FOUND', 'Customer not found.', HttpStatus.NOT_FOUND);
+    if (target.role === 'SUPER_ADMIN' && auth.platformRole !== 'SUPER_ADMIN') {
+      throw new AppError('FORBIDDEN', 'Only a super administrator can suspend another super administrator.', HttpStatus.FORBIDDEN);
+    }
+    await this.prisma.user.update({
+      where: { id },
+      data: { status: 'SUSPENDED', suspendedAt: new Date(), suspendedReason: reason, suspendedById: auth.userId },
+    });
+    await this.prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: new Date() } });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.customer.suspended',
+      resourceType: 'User',
+      resourceId: id,
+      reason,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return { suspended: true };
+  }
+
+  @Post('customers/:id/reactivate')
+  @RequirePermissions('admin:write')
+  async reactivateCustomer(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @Req() req: AuthedRequest,
+  ) {
+    const reason = sanitizePlainText(body?.reason ?? 'Account reactivated by administrator', 500);
+    await this.prisma.user.update({
+      where: { id },
+      data: { status: 'ACTIVE', suspendedAt: null, suspendedReason: null, suspendedById: null },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.customer.reactivated',
+      resourceType: 'User',
+      resourceId: id,
+      reason,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return { reactivated: true };
+  }
+
+  @Patch('customers/:id/role')
+  @RequireRoles(UserRole.SUPER_ADMIN)
+  @RequirePermissions('admin:super')
+  async updateCustomerRole(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { role: UserRole },
+    @Req() req: AuthedRequest,
+  ) {
+    const updated = await this.prisma.user.update({ where: { id }, data: { role: body.role } });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.customer.role_changed',
+      resourceType: 'User',
+      resourceId: id,
+      metadata: { newRole: body.role },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return { id: updated.id, role: updated.role };
+  }
+
+  // ────────────────────────── Organizations & Deployments ──────────────────────────
+
+  @Get('organizations')
+  @RequirePermissions('admin:read')
+  async listOrganizations(@Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    const p = normalizePagination({ page: Number(page), pageSize: Number(pageSize) });
+    const [rows, total] = await Promise.all([
+      this.prisma.organization.findMany({
+        where: { deletedAt: null },
+        include: {
+          owner: { select: { name: true, email: true } },
+          _count: { select: { members: true, databaseInstances: true, storageBuckets: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: p.skip,
+        take: p.take,
+      }),
+      this.prisma.organization.count({ where: { deletedAt: null } }),
+    ]);
+    return paginated(rows, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @Get('deployments')
+  @RequirePermissions('admin:read')
+  async listDeployments(@Query('status') status?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    const p = normalizePagination({ page: Number(page), pageSize: Number(pageSize) });
+    const where = { deletedAt: null, ...(status ? { status: status as never } : {}) };
+    const [rows, total] = await Promise.all([
+      this.prisma.databaseInstance.findMany({
+        where,
+        include: {
+          organization: { select: { id: true, name: true, slug: true } },
+          provider: { select: { code: true, name: true } },
+          plan: { select: { code: true, name: true } },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: p.skip,
+        take: p.take,
+      }),
+      this.prisma.databaseInstance.count({ where }),
+    ]);
+    return paginated(rows, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @Get('jobs')
+  @RequirePermissions('admin:read')
+  async listJobs(@Query('status') status?: string) {
+    return this.prisma.deploymentJob.findMany({
+      where: status ? { status: status as never } : {},
+      include: {
+        organization: { select: { name: true } },
+        instance: { select: { name: true } },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  @Post('jobs/:id/retry')
+  @RequirePermissions('admin:write')
+  async retryJob(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Req() req: AuthedRequest) {
+    const job = await this.prisma.deploymentJob.findUnique({ where: { id } });
+    if (!job) throw new AppError('NOT_FOUND', 'Job not found.', HttpStatus.NOT_FOUND);
+    await this.prisma.deploymentJob.update({
+      where: { id },
+      data: { status: 'QUEUED', errorCode: null, errorMessage: null },
+    });
+    await this.queue.enqueueProvisioning({
+      jobId: job.id,
+      organizationId: job.organizationId,
+      instanceId: job.instanceId ?? undefined,
+      type: job.type,
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.job.retried',
+      resourceType: 'DeploymentJob',
+      resourceId: job.id,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return { retried: true };
+  }
+
+  // ────────────────────────── Providers & Credentials ──────────────────────────
+
+  @Get('providers')
+  @RequirePermissions('admin:read')
+  async listProviders() {
+    const providers = await this.prisma.provider.findMany({
+      include: { regions: true, capabilities: true, _count: { select: { databaseInstances: true, storageBuckets: true } } },
+      orderBy: { name: 'asc' },
+    });
+    return Promise.all(
+      providers.map(async (p) => {
+        const creds = await this.runtime.resolveCredentials(p.id, p.code);
+        const def = this.runtime.registry.has(p.code) ? this.runtime.registry.getDefinition(p.code) : null;
+        return {
+          ...p,
+          availability: await this.runtime.computeAvailability(p),
+          credentialSource: creds.source,
+          missingCredentialFields: def ? this.runtime.registry.missingCredentialFields(p.code, creds.payload) : [],
+          requiredCredentialFields: def?.requiredCredentialFields ?? [],
+          optionalCredentialFields: def?.optionalCredentialFields ?? [],
+        };
+      }),
+    );
+  }
+
+  @Post('providers')
+  @RequirePermissions('admin:providers')
+  async registerProvider(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { code: string; name: string; kind: 'DATABASE' | 'OBJECT_STORAGE'; supportedProducts?: string[]; capacityLimit?: number | null },
+    @Req() req: AuthedRequest,
+  ) {
+    const created = await this.prisma.provider.create({
+      data: {
+        code: body.code.toLowerCase().trim(),
+        name: body.name.trim(),
+        kind: body.kind,
+        isEnabled: false,
+        healthStatus: 'UNCONFIGURED',
+        supportedProducts: body.supportedProducts ?? [],
+        capacityLimit: body.capacityLimit ?? null,
+      },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.provider.registered',
+      resourceType: 'Provider',
+      resourceId: created.code,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return created;
+  }
+
+  @Patch('providers/:code')
+  @RequirePermissions('admin:providers')
+  async updateProvider(
+    @CurrentAuth() auth: AuthContext,
+    @Param('code') code: string,
+    @Body() body: { isEnabled?: boolean; capacityLimit?: number | null; supportedProducts?: string[]; config?: Record<string, unknown> },
+    @Req() req: AuthedRequest,
+  ) {
+    const provider = await this.prisma.provider.findUnique({ where: { code } });
+    if (!provider) throw new AppError('NOT_FOUND', 'Provider not found.', HttpStatus.NOT_FOUND);
+    const updated = await this.prisma.provider.update({
+      where: { id: provider.id },
+      data: {
+        ...(body.isEnabled !== undefined ? { isEnabled: body.isEnabled } : {}),
+        ...(body.capacityLimit !== undefined ? { capacityLimit: body.capacityLimit } : {}),
+        ...(body.supportedProducts !== undefined ? { supportedProducts: body.supportedProducts } : {}),
+        ...(body.config !== undefined ? { config: body.config as never } : {}),
+      },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.provider.updated',
+      resourceType: 'Provider',
+      resourceId: code,
+      metadata: { isEnabled: body.isEnabled, capacityLimit: body.capacityLimit },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return updated;
+  }
+
+  @Get('providers/:code/credentials')
+  @RequirePermissions('admin:providers')
+  async getCredentialMetadata(@Param('code') code: string) {
+    const provider = await this.prisma.provider.findUnique({ where: { code } });
+    if (!provider) throw new AppError('NOT_FOUND', 'Provider not found.', HttpStatus.NOT_FOUND);
+    const resolved = await this.runtime.resolveCredentials(provider.id, code);
+    const def = this.runtime.registry.has(code) ? this.runtime.registry.getDefinition(code) : null;
+    const missingFields = def ? this.runtime.registry.missingCredentialFields(code, resolved.payload) : [];
+    // NEVER return raw credentials or ciphertext.
+    return {
+      configured: missingFields.length === 0 && resolved.source !== null,
+      source: resolved.source,
+      label: resolved.label ?? null,
+      rotatedAt: resolved.rotatedAt ?? null,
+      lastTestedAt: resolved.lastTestedAt ?? null,
+      lastTestStatus: resolved.lastTestStatus ?? null,
+      lastTestError: resolved.lastTestError ?? null,
+      missingFields,
+      requiredFields: def?.requiredCredentialFields ?? [],
+      optionalFields: def?.optionalCredentialFields ?? [],
+    };
+  }
+
+  @Put('providers/:code/credentials')
+  @RequireRoles(UserRole.SUPER_ADMIN)
+  @RequirePermissions('admin:credentials')
+  async saveCredentials(
+    @CurrentAuth() auth: AuthContext,
+    @Param('code') code: string,
+    @Body() body: { label?: string; credentials: Record<string, unknown> },
+    @Req() req: AuthedRequest,
+  ) {
+    const provider = await this.prisma.provider.findUnique({ where: { code } });
+    if (!provider) throw new AppError('NOT_FOUND', 'Provider not found.', HttpStatus.NOT_FOUND);
+    if (!body?.credentials || typeof body.credentials !== 'object') {
+      throw new AppError('VALIDATION_FAILED', 'Credentials payload is required.', HttpStatus.BAD_REQUEST);
+    }
+    const label = body.label?.trim() || 'default';
+    const encryptedPayload = this.appConfig.cipher.encryptJson(body.credentials);
+
+    await this.prisma.providerCredential.upsert({
+      where: { providerId_label: { providerId: provider.id, label } },
+      update: { encryptedPayload, isActive: true, rotatedAt: new Date(), createdById: auth.userId },
+      create: { providerId: provider.id, label, encryptedPayload, isActive: true, createdById: auth.userId },
+    });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.provider.credentials_updated',
+      resourceType: 'Provider',
+      resourceId: code,
+      metadata: { label, keys: Object.keys(body.credentials) },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    return { saved: true, label };
+  }
+
+  @Post('providers/:code/test')
+  @RequirePermissions('admin:providers')
+  async testProvider(@CurrentAuth() auth: AuthContext, @Param('code') code: string, @Req() req: AuthedRequest) {
+    const provider = await this.prisma.provider.findUnique({ where: { code } });
+    if (!provider) throw new AppError('NOT_FOUND', 'Provider not found.', HttpStatus.NOT_FOUND);
+    const resolved = await this.runtime.resolveCredentials(provider.id, code);
+    const now = new Date();
+    if (!resolved.payload) {
+      await this.prisma.provider.update({
+        where: { id: provider.id },
+        data: { healthStatus: 'UNCONFIGURED', lastHealthCheckAt: now, lastHealthError: 'No credentials configured.' },
+      });
+      return { status: 'UNCONFIGURED', message: 'Awaiting credentials.' };
+    }
+    try {
+      const adapter = this.runtime.registry.createAdapter(code, resolved.payload);
+      const result = await adapter.testConnection();
+      await this.prisma.provider.update({
+        where: { id: provider.id },
+        data: {
+          healthStatus: result.status,
+          lastHealthCheckAt: now,
+          lastHealthError: null,
+          lastHealthLatencyMs: result.latencyMs,
+        },
+      });
+      await this.prisma.providerCredential.updateMany({
+        where: { providerId: provider.id, isActive: true },
+        data: { lastTestedAt: now, lastTestStatus: result.status, lastTestError: null },
+      });
+      await this.audit.log({
+        actorId: auth.userId,
+        action: 'admin.provider.tested',
+        resourceType: 'Provider',
+        resourceId: code,
+        metadata: { status: result.status, latencyMs: result.latencyMs },
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      return result;
+    } catch (err) {
+      const message = (err as Error).message;
+      await this.prisma.provider.update({
+        where: { id: provider.id },
+        data: { healthStatus: 'OUTAGE', lastHealthCheckAt: now, lastHealthError: message },
+      });
+      await this.prisma.providerCredential.updateMany({
+        where: { providerId: provider.id, isActive: true },
+        data: { lastTestedAt: now, lastTestStatus: 'FAILED', lastTestError: message },
+      });
+      return { status: 'OUTAGE', message, checkedAt: now };
+    }
+  }
+
+  @Post('providers/:code/regions')
+  @RequirePermissions('admin:providers')
+  async upsertRegion(
+    @Param('code') code: string,
+    @Body() body: { code: string; displayName: string; providerRegionCode: string; isEnabled?: boolean },
+  ) {
+    const provider = await this.prisma.provider.findUnique({ where: { code } });
+    if (!provider) throw new AppError('NOT_FOUND', 'Provider not found.', HttpStatus.NOT_FOUND);
+    return this.prisma.providerRegion.upsert({
+      where: { providerId_code: { providerId: provider.id, code: body.code } },
+      update: { displayName: body.displayName, providerRegionCode: body.providerRegionCode, isEnabled: body.isEnabled ?? true },
+      create: { providerId: provider.id, code: body.code, displayName: body.displayName, providerRegionCode: body.providerRegionCode, isEnabled: body.isEnabled ?? true },
+    });
+  }
+
+  // ────────────────────────── Products & Pricing ──────────────────────────
+
+  @Get('products')
+  @RequirePermissions('admin:read')
+  async listAdminProducts() {
+    return this.prisma.product.findMany({ include: { features: { orderBy: { sortOrder: 'asc' } } }, orderBy: { sortOrder: 'asc' } });
+  }
+
+  @Patch('products/:code')
+  @RequirePermissions('admin:write')
+  async updateProduct(
+    @Param('code') code: string,
+    @Body() body: { name?: string; tagline?: string; description?: string; isActive?: boolean; providerCodes?: string[] },
+  ) {
+    return this.prisma.product.update({
+      where: { code },
+      data: {
+        ...(body.name ? { name: body.name } : {}),
+        ...(body.tagline !== undefined ? { tagline: body.tagline } : {}),
+        ...(body.description !== undefined ? { description: body.description } : {}),
+        ...(body.isActive !== undefined ? { isActive: body.isActive } : {}),
+        ...(body.providerCodes ? { providerCodes: body.providerCodes } : {}),
+      },
+    });
+  }
+
+  @Get('plans')
+  @RequirePermissions('admin:read')
+  async listPlans() {
+    const plans = await this.prisma.subscriptionPlan.findMany({ orderBy: { sortOrder: 'asc' } });
+    return plans.map((p) => ({
+      ...p,
+      annualDiscountPercent: Number(p.annualDiscountPercent),
+      annualPriceCents:
+        p.monthlyPriceCents !== null ? annualPriceCents(p.monthlyPriceCents, Number(p.annualDiscountPercent)) : null,
+    }));
+  }
+
+  @Post('plans')
+  @RequirePermissions('admin:pricing')
+  async createPlan(@CurrentAuth() auth: AuthContext, @Body() rawInput: unknown, @Req() req: AuthedRequest) {
+    const input = planInputSchema.parse(rawInput);
+    const created = await this.prisma.subscriptionPlan.create({
+      data: {
+        code: input.code,
+        name: input.name,
+        description: input.description ?? null,
+        monthlyPriceCents: input.monthlyPriceCents,
+        annualDiscountPercent: input.annualDiscountPercent,
+        isCustomPricing: input.isCustomPricing,
+        isActive: input.isActive,
+        isPublic: input.isPublic,
+        sortOrder: input.sortOrder,
+        entitlements: input.entitlements as never,
+        overageRates: input.overageRates as never,
+        providerMappings: input.providerMappings as never,
+      },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.plan.created',
+      resourceType: 'SubscriptionPlan',
+      resourceId: created.code,
+      metadata: { monthlyPriceCents: created.monthlyPriceCents },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return created;
+  }
+
+  @Patch('plans/:code')
+  @RequirePermissions('admin:pricing')
+  async updatePlan(
+    @CurrentAuth() auth: AuthContext,
+    @Param('code') code: string,
+    @Body() body: Record<string, unknown>,
+    @Req() req: AuthedRequest,
+  ) {
+    const updated = await this.prisma.subscriptionPlan.update({
+      where: { code },
+      data: {
+        ...(body.name !== undefined ? { name: String(body.name) } : {}),
+        ...(body.description !== undefined ? { description: body.description as string | null } : {}),
+        ...(body.monthlyPriceCents !== undefined ? { monthlyPriceCents: body.monthlyPriceCents as number | null } : {}),
+        ...(body.annualDiscountPercent !== undefined ? { annualDiscountPercent: Number(body.annualDiscountPercent) } : {}),
+        ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
+        ...(body.isPublic !== undefined ? { isPublic: Boolean(body.isPublic) } : {}),
+        ...(body.entitlements !== undefined ? { entitlements: body.entitlements as never } : {}),
+        ...(body.overageRates !== undefined ? { overageRates: body.overageRates as never } : {}),
+        ...(body.providerMappings !== undefined ? { providerMappings: body.providerMappings as never } : {}),
+      },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.plan.updated',
+      resourceType: 'SubscriptionPlan',
+      resourceId: code,
+      metadata: { fields: Object.keys(body) },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return updated;
+  }
+
+  // ────────────────────────── Commerce, Costs & Usage ──────────────────────────
+
+  @Get('subscriptions')
+  @RequirePermissions('admin:read')
+  async listSubscriptions() {
+    return this.prisma.subscription.findMany({
+      include: { organization: { select: { name: true, slug: true } }, plan: { select: { code: true, name: true, monthlyPriceCents: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  @Get('payments')
+  @RequirePermissions('admin:read')
+  async listPayments() {
+    return this.prisma.payment.findMany({
+      include: { organization: { select: { name: true } }, invoice: { select: { number: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  @Post('payments/:id/refund')
+  @RequirePermissions('admin:write')
+  async refundPayment(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { amountCents?: number; reason?: string },
+    @Req() req: AuthedRequest,
+  ) {
+    const payment = await this.prisma.payment.findUnique({ where: { id } });
+    if (!payment) {
+      throw new AppError('NOT_FOUND', 'Payment not found.', HttpStatus.NOT_FOUND);
+    }
+
+    let refund: { id: string; amount: number; status?: string | null };
+    if (payment.externalTransactionId && payment.paymentProvider === 'FLUTTERWAVE') {
+      const txId = payment.externalTransactionId.replace(/^flw_tx_/, '');
+      refund = await this.appConfig.flutterwave.createRefund({
+        transactionId: txId,
+        amountCents: body.amountCents,
+      });
+      const refundedTotal = payment.refundedCents + (body.amountCents ?? payment.amountCents);
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          refundedCents: Math.min(payment.amountCents, refundedTotal),
+          status: refundedTotal >= payment.amountCents ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+        },
+      });
+      const key = ledgerKey('flutterwave-refund', refund.id);
+      await this.prisma.billingLedgerEntry.upsert({
+        where: { idempotencyKey: key },
+        update: {},
+        create: {
+          organizationId: payment.organizationId,
+          type: 'REFUND',
+          amountCents: -Math.abs(body.amountCents ?? payment.amountCents),
+          currency: payment.currency,
+          description: `Flutterwave refund ${refund.id}`,
+          referenceType: 'Payment',
+          referenceId: payment.id,
+          idempotencyKey: key,
+          isFinal: true,
+        },
+      });
+    } else if (payment.stripePaymentIntentId) {
+      refund = await this.appConfig.stripe.createRefund({
+        paymentIntentId: payment.stripePaymentIntentId,
+        amountCents: body.amountCents,
+        reason: 'requested_by_customer',
+      });
+    } else {
+      throw new AppError('NOT_FOUND', 'Refundable payment transaction not found.', HttpStatus.NOT_FOUND);
+    }
+    await this.audit.log({
+      actorId: auth.userId,
+      organizationId: payment.organizationId,
+      action: 'admin.payment.refund_initiated',
+      resourceType: 'Payment',
+      resourceId: payment.id,
+      reason: body.reason ?? 'Admin refund',
+      metadata: { refundId: refund.id, amount: refund.amount },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return refund;
+  }
+
+  @Get('invoices')
+  @RequirePermissions('admin:read')
+  async listInvoices() {
+    return this.prisma.invoice.findMany({
+      include: { organization: { select: { name: true } } },
+      orderBy: { createdAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  @Get('usage')
+  @RequirePermissions('admin:read')
+  async listPlatformUsage() {
+    const rows = await this.prisma.usageSummary.findMany({
+      include: { organization: { select: { name: true } } },
+      orderBy: { periodStart: 'desc' },
+      take: 100,
+    });
+    return rows.map((r) => ({ ...r, quantity: Number(r.quantity) }));
+  }
+
+  @Get('infrastructure-costs')
+  @RequirePermissions('admin:read')
+  async infrastructureCosts() {
+    const [costs, paidInvoices] = await Promise.all([
+      this.prisma.providerCost.findMany({
+        include: { provider: { select: { code: true, name: true } }, organization: { select: { name: true } } },
+        orderBy: { periodStart: 'desc' },
+        take: 100,
+      }),
+      this.prisma.invoice.findMany({ where: { status: 'PAID' } }),
+    ]);
+    const totalProviderCostCents = costs.reduce((a, c) => a + c.amountCents, 0);
+    const totalRetailRevenueCents = paidInvoices.reduce((a, i) => a + i.amountPaidCents, 0);
+    return {
+      summary: estimateMargin(totalRetailRevenueCents, totalProviderCostCents),
+      costs,
+    };
+  }
+
+  // ────────────────────────── Support, Leads, Announcements & Incidents ──────────────────────────
+
+  @Get('support/tickets')
+  @RequirePermissions('admin:support')
+  async listAdminTickets(@Query('status') status?: string) {
+    return this.prisma.supportTicket.findMany({
+      where: status ? { status: status as never } : {},
+      include: {
+        organization: { select: { name: true } },
+        createdBy: { select: { name: true, email: true } },
+        assignedTo: { select: { id: true, name: true } },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 100,
+    });
+  }
+
+  @Get('support/tickets/:id')
+  @RequirePermissions('admin:support')
+  async getAdminTicket(@Param('id') id: string) {
+    const ticket = await this.prisma.supportTicket.findUnique({
+      where: { id },
+      include: {
+        organization: { select: { id: true, name: true } },
+        createdBy: { select: { id: true, name: true, email: true } },
+        assignedTo: { select: { id: true, name: true } },
+        messages: { include: { author: { select: { id: true, name: true, role: true } } }, orderBy: { createdAt: 'asc' } },
+      },
+    });
+    if (!ticket) throw new AppError('NOT_FOUND', 'Ticket not found.', HttpStatus.NOT_FOUND);
+    return ticket;
+  }
+
+  @Post('support/tickets/:id/messages')
+  @RequirePermissions('admin:support')
+  async replyTicket(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { body: string; isInternal?: boolean },
+  ) {
+    const text = sanitizePlainText(body?.body ?? '', 6000);
+    if (!text) throw new AppError('VALIDATION_FAILED', 'Message body is required.', HttpStatus.BAD_REQUEST);
+    const msg = await this.prisma.supportMessage.create({
+      data: { ticketId: id, authorId: auth.userId, body: text, isInternal: Boolean(body.isInternal) },
+    });
+    if (!body.isInternal) {
+      await this.prisma.supportTicket.update({ where: { id }, data: { status: 'PENDING_CUSTOMER', updatedAt: new Date() } });
+    }
+    return msg;
+  }
+
+  @Patch('support/tickets/:id')
+  @RequirePermissions('admin:support')
+  async updateTicket(
+    @Param('id') id: string,
+    @Body() body: { status?: string; priority?: string; assignedToId?: string | null },
+  ) {
+    return this.prisma.supportTicket.update({
+      where: { id },
+      data: {
+        ...(body.status ? { status: body.status as never } : {}),
+        ...(body.priority ? { priority: body.priority as never } : {}),
+        ...(body.assignedToId !== undefined ? { assignedToId: body.assignedToId } : {}),
+        ...(body.status === 'RESOLVED' ? { resolvedAt: new Date() } : {}),
+        ...(body.status === 'CLOSED' ? { closedAt: new Date() } : {}),
+      },
+    });
+  }
+
+  @Get('leads')
+  @RequirePermissions('admin:read')
+  async listLeads() {
+    return this.prisma.contactSalesLead.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  @Get('announcements')
+  @RequirePermissions('admin:read')
+  async listAnnouncements() {
+    return this.prisma.announcement.findMany({ orderBy: { createdAt: 'desc' } });
+  }
+
+  @Post('announcements')
+  @RequirePermissions('admin:write')
+  async createAnnouncement(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { title: string; body: string; severity?: string; isActive?: boolean },
+  ) {
+    return this.prisma.announcement.create({
+      data: {
+        title: sanitizePlainText(body.title, 200),
+        body: sanitizePlainText(body.body, 4000),
+        severity: body.severity ?? 'info',
+        isActive: body.isActive !== false,
+        createdById: auth.userId,
+      },
+    });
+  }
+
+  @Delete('announcements/:id')
+  @RequirePermissions('admin:write')
+  async deleteAnnouncement(@Param('id') id: string) {
+    await this.prisma.announcement.delete({ where: { id } });
+    return { deleted: true };
+  }
+
+  @Get('incidents')
+  @RequirePermissions('admin:read')
+  async listIncidents() {
+    return this.prisma.statusIncident.findMany({ orderBy: { startedAt: 'desc' }, take: 50 });
+  }
+
+  @Post('incidents')
+  @RequirePermissions('admin:write')
+  async createIncident(
+    @CurrentAuth() auth: AuthContext,
+    @Body()
+    body: {
+      title: string;
+      body: string;
+      status?: string;
+      impact?: string;
+      componentKey?: string;
+      isScheduled?: boolean;
+    },
+  ) {
+    return this.prisma.statusIncident.create({
+      data: {
+        title: sanitizePlainText(body.title, 200),
+        body: sanitizePlainText(body.body, 4000),
+        status: (body.status as never) ?? 'INVESTIGATING',
+        impact: (body.impact as never) ?? 'DEGRADED_PERFORMANCE',
+        componentKey: body.componentKey ?? 'api',
+        isScheduled: Boolean(body.isScheduled),
+        createdById: auth.userId,
+        updates: [{ at: new Date().toISOString(), status: body.status ?? 'INVESTIGATING', message: body.body }] as never,
+      },
+    });
+  }
+
+  @Patch('incidents/:id')
+  @RequirePermissions('admin:write')
+  async updateIncident(@Param('id') id: string, @Body() body: { status?: string; message?: string }) {
+    const existing = await this.prisma.statusIncident.findUnique({ where: { id } });
+    if (!existing) throw new AppError('NOT_FOUND', 'Incident not found.', HttpStatus.NOT_FOUND);
+    const updates = Array.isArray(existing.updates) ? [...(existing.updates as unknown[])] : [];
+    if (body.message) {
+      updates.push({ at: new Date().toISOString(), status: body.status ?? existing.status, message: body.message });
+    }
+    return this.prisma.statusIncident.update({
+      where: { id },
+      data: {
+        ...(body.status ? { status: body.status as never } : {}),
+        ...(body.status === 'RESOLVED' ? { resolvedAt: new Date() } : {}),
+        updates: updates as never,
+      },
+    });
+  }
+
+  @Get('audit-logs')
+  @RequirePermissions('admin:read')
+  async listAuditLogs(@Query('action') action?: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string) {
+    const p = normalizePagination({ page: Number(page), pageSize: Number(pageSize) });
+    const where = action ? { action: { contains: action, mode: 'insensitive' as const } } : {};
+    const [rows, total] = await Promise.all([
+      this.prisma.auditLog.findMany({ where, orderBy: { createdAt: 'desc' }, skip: p.skip, take: p.take }),
+      this.prisma.auditLog.count({ where }),
+    ]);
+    return paginated(rows, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @Get('system-health')
+  @RequirePermissions('admin:read')
+  async systemHealth() {
+    let dbStatus = 'up';
+    try {
+      await this.prisma.$queryRaw`SELECT 1`;
+    } catch {
+      dbStatus = 'down';
+    }
+    const [redis, providers, failedJobs] = await Promise.all([
+      this.queue.checkHealth(),
+      this.prisma.provider.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.deploymentJob.count({ where: { status: 'FAILED' } }),
+    ]);
+    return {
+      database: dbStatus,
+      redis,
+      failedJobs,
+      providers: providers.map((p) => ({
+        code: p.code,
+        name: p.name,
+        isEnabled: p.isEnabled,
+        healthStatus: p.healthStatus,
+        lastHealthCheckAt: p.lastHealthCheckAt,
+        lastHealthError: p.lastHealthError,
+        lastHealthLatencyMs: p.lastHealthLatencyMs,
+      })),
+      configFlags: this.appConfig.config.flags,
+    };
+  }
+
+  @Get('settings')
+  @RequirePermissions('admin:read')
+  async listSettings() {
+    return this.prisma.systemSetting.findMany({ orderBy: { key: 'asc' } });
+  }
+
+  @Put('settings/:key')
+  @RequireRoles(UserRole.SUPER_ADMIN)
+  @RequirePermissions('admin:super')
+  async upsertSetting(
+    @CurrentAuth() auth: AuthContext,
+    @Param('key') key: string,
+    @Body() body: { value: unknown; description?: string },
+    @Req() req: AuthedRequest,
+  ) {
+    const setting = await this.prisma.systemSetting.upsert({
+      where: { key },
+      update: { value: body.value as never, description: body.description, updatedById: auth.userId },
+      create: { key, value: body.value as never, description: body.description, updatedById: auth.userId },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.setting.updated',
+      resourceType: 'SystemSetting',
+      resourceId: key,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return setting;
+  }
+}

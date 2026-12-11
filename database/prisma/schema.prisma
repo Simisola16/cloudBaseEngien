@@ -1,0 +1,1145 @@
+// Cloudbase control-plane schema.
+// The control plane owns customers, organizations, billing and provisioning records.
+// Actual database instances / object storage live in external provider data planes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────── Enums ───────────────────────────────
+
+enum UserRole {
+  CUSTOMER
+  ORGANIZATION_OWNER
+  ORGANIZATION_ADMIN
+  DEVELOPER
+  BILLING_MANAGER
+  SUPPORT_AGENT
+  PLATFORM_ADMIN
+  SUPER_ADMIN
+}
+
+enum OrganizationRole {
+  ORGANIZATION_OWNER
+  ORGANIZATION_ADMIN
+  DEVELOPER
+  BILLING_MANAGER
+  CUSTOMER
+}
+
+enum AccountStatus {
+  ACTIVE
+  SUSPENDED
+  PENDING_VERIFICATION
+}
+
+enum VerificationTokenType {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+enum ProviderKind {
+  DATABASE
+  OBJECT_STORAGE
+}
+
+enum ProviderHealthStatus {
+  UNCONFIGURED
+  HEALTHY
+  DEGRADED
+  OUTAGE
+  UNKNOWN
+}
+
+enum DatabaseEngine {
+  MONGODB
+  POSTGRESQL
+  MYSQL
+}
+
+enum DeploymentStatus {
+  PENDING
+  QUEUED
+  PROVISIONING
+  ACTIVE
+  UPDATING
+  DELETING
+  DELETED
+  FAILED
+  SUSPENDED
+}
+
+enum JobType {
+  PROVISION
+  UPDATE
+  DELETE
+  BACKUP
+  RESTORE
+  ROTATE_CREDENTIALS
+  CREATE_USER
+}
+
+enum BackupType {
+  MANUAL
+  AUTOMATED
+  SCHEDULED
+}
+
+enum BackupStatus {
+  PENDING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  RESTORING
+  EXPIRED
+}
+
+enum DatabaseUserStatus {
+  ACTIVE
+  DISABLED
+  DELETED
+}
+
+enum BucketAccess {
+  PRIVATE
+  PUBLIC_READ
+}
+
+enum UsageType {
+  STORAGE_GB
+  DATABASE_INSTANCES
+  COMPUTE_HOURS
+  DATA_TRANSFER_GB
+  BACKUP_STORAGE_GB
+  OBJECT_STORAGE_GB
+  OBJECT_OPERATIONS
+}
+
+enum ReconciliationStatus {
+  ESTIMATED
+  RECONCILED
+  DISPUTED
+  FINALIZED
+}
+
+enum SummaryPeriod {
+  DAILY
+  MONTHLY
+}
+
+enum SubscriptionStatus {
+  INCOMPLETE
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELED
+  UNPAID
+}
+
+enum BillingInterval {
+  MONTHLY
+  ANNUAL
+}
+
+enum InvoiceStatus {
+  DRAFT
+  OPEN
+  PAID
+  VOID
+  UNCOLLECTIBLE
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum BillingLedgerEntryType {
+  SUBSCRIPTION_CHARGE
+  USAGE_CHARGE
+  CREDIT
+  REFUND
+  ADJUSTMENT
+  PROVIDER_COST
+  INVOICE
+}
+
+enum TicketPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+enum TicketStatus {
+  OPEN
+  PENDING_CUSTOMER
+  PENDING_SUPPORT
+  RESOLVED
+  CLOSED
+}
+
+enum TicketCategory {
+  TECHNICAL
+  BILLING
+  ACCOUNT
+  PROVIDER_INTEGRATION
+  OTHER
+}
+
+enum IncidentStatus {
+  INVESTIGATING
+  IDENTIFIED
+  MONITORING
+  RESOLVED
+  SCHEDULED
+}
+
+enum ComponentStatus {
+  OPERATIONAL
+  DEGRADED_PERFORMANCE
+  PARTIAL_OUTAGE
+  MAJOR_OUTAGE
+  UNDER_MAINTENANCE
+  NOT_CONFIGURED
+}
+
+enum ActorType {
+  USER
+  API_KEY
+  SYSTEM
+}
+
+enum WebhookEventStatus {
+  RECEIVED
+  PROCESSED
+  FAILED
+  IGNORED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  CLOSED
+}
+
+// ───────────────────────── Identity & access ─────────────────────────
+
+model User {
+  id                 String        @id @default(cuid())
+  email              String        @unique
+  emailVerifiedAt    DateTime?
+  passwordHash       String?
+  name               String
+  avatarUrl          String?
+  /// Platform-level role. Tenant-level roles live on OrganizationMember.
+  role               UserRole      @default(CUSTOMER)
+  status             AccountStatus @default(PENDING_VERIFICATION)
+  suspendedAt        DateTime?
+  suspendedReason    String?
+  suspendedById      String?
+  mfaEnabled         Boolean       @default(false)
+  mfaSecretEncrypted String?
+  mfaRecoveryHashes  String[]
+  failedLoginCount   Int           @default(0)
+  lockedUntil        DateTime?
+  lastLoginAt        DateTime?
+  deletedAt          DateTime?
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+
+  accounts            Account[]
+  sessions            Session[]
+  verificationTokens  VerificationToken[]
+  memberships         OrganizationMember[]
+  ownedOrganizations  Organization[]       @relation("OrganizationOwner")
+  invitationsSent     Invitation[]         @relation("InvitationSender")
+  apiKeys             ApiKey[]
+  ticketsCreated      SupportTicket[]      @relation("TicketCreator")
+  ticketsAssigned     SupportTicket[]      @relation("TicketAssignee")
+  supportMessages     SupportMessage[]
+  notifications       Notification[]
+  usageRecords        UsageRecord[]
+
+  @@index([status])
+  @@index([role])
+  @@index([createdAt])
+}
+
+/// Auth.js-compatible external identity account (OAuth providers).
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refreshToken      String?
+  accessToken       String?
+  expiresAt         Int?
+  tokenType         String?
+  scope             String?
+  idToken           String?
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id               String    @id @default(cuid())
+  userId           String
+  refreshTokenHash String    @unique
+  userAgent        String?
+  ipAddress        String?
+  country          String?
+  countryCode      String?
+  region           String?
+  city             String?
+  latitude         Float?
+  longitude        Float?
+  timezone         String?
+  locationSource   String?
+  accuracyMeters   Float?
+  currentPath      String?
+  lastHeartbeatAt  DateTime?
+  expiresAt        DateTime
+  revokedAt        DateTime?
+  lastUsedAt       DateTime  @default(now())
+  createdAt        DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, revokedAt])
+  @@index([expiresAt])
+  @@index([lastHeartbeatAt])
+}
+
+model VerificationToken {
+  id        String                @id @default(cuid())
+  userId    String
+  type      VerificationTokenType
+  tokenHash String                @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime              @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, type])
+}
+
+model Role {
+  id          String   @id @default(cuid())
+  code        UserRole @unique
+  name        String
+  description String?
+  isSystem    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+
+  permissions RolePermission[]
+}
+
+model Permission {
+  id          String   @id @default(cuid())
+  code        String   @unique
+  description String?
+  createdAt   DateTime @default(now())
+
+  roles RolePermission[]
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  createdAt    DateTime @default(now())
+
+  role       Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+}
+
+// ───────────────────────────── Tenancy ─────────────────────────────
+
+model Organization {
+  id                           String        @id @default(cuid())
+  name                         String
+  slug                         String        @unique
+  ownerId                      String
+  isPersonal                   Boolean       @default(false)
+  status                       AccountStatus @default(ACTIVE)
+  suspendedReason              String?
+  stripeCustomerId             String?       @unique
+  monthlyBudgetCents           Int?
+  budgetAlertThresholdPercent  Int           @default(80)
+  deletedAt                    DateTime?
+  createdAt                    DateTime      @default(now())
+  updatedAt                    DateTime      @updatedAt
+
+  owner               User                 @relation("OrganizationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members             OrganizationMember[]
+  invitations         Invitation[]
+  subscriptions       Subscription[]
+  databaseInstances   DatabaseInstance[]
+  deploymentJobs      DeploymentJob[]
+  backups             Backup[]
+  storageBuckets      StorageBucket[]
+  apiKeys             ApiKey[]
+  usageRecords        UsageRecord[]
+  usageSummaries      UsageSummary[]
+  providerCosts       ProviderCost[]
+  invoices            Invoice[]
+  payments            Payment[]
+  ledgerEntries       BillingLedgerEntry[]
+  supportTickets      SupportTicket[]
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+
+  @@index([ownerId])
+  @@index([status])
+}
+
+model OrganizationMember {
+  id             String           @id @default(cuid())
+  organizationId String
+  userId         String
+  role           OrganizationRole @default(DEVELOPER)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, userId])
+  @@index([userId])
+}
+
+model Invitation {
+  id             String           @id @default(cuid())
+  organizationId String
+  email          String
+  role           OrganizationRole @default(DEVELOPER)
+  tokenHash      String           @unique
+  invitedById    String
+  expiresAt      DateTime
+  acceptedAt     DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime         @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  invitedBy    User         @relation("InvitationSender", fields: [invitedById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([email])
+}
+
+// ─────────────────────── Catalogue & pricing ───────────────────────
+
+model SubscriptionPlan {
+  id                    String   @id @default(cuid())
+  code                  String   @unique
+  name                  String
+  description           String?
+  /// USD cents. Null for custom (enterprise) pricing.
+  monthlyPriceCents     Int?
+  annualDiscountPercent Decimal  @default(0) @db.Decimal(5, 2)
+  isCustomPricing       Boolean  @default(false)
+  isActive              Boolean  @default(true)
+  isPublic              Boolean  @default(true)
+  sortOrder             Int      @default(0)
+  /// See PlanEntitlements in @cloudbase/shared.
+  entitlements          Json
+  /// See OverageRates in @cloudbase/shared.
+  overageRates          Json
+  /// Provider-specific resource mappings. Retail plans are not tied to a fixed provider tier.
+  providerMappings      Json     @default("[]")
+  stripeProductId           String?
+  stripeMonthlyPriceId      String?
+  stripeAnnualPriceId       String?
+  flutterwaveMonthlyPlanId  String?
+  flutterwaveAnnualPlanId   String?
+  createdAt                 DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  subscriptions     Subscription[]
+  databaseInstances DatabaseInstance[]
+
+  @@index([isActive, isPublic, sortOrder])
+}
+
+model Subscription {
+  id                   String             @id @default(cuid())
+  organizationId       String
+  planId               String
+  status               SubscriptionStatus @default(INCOMPLETE)
+  interval             BillingInterval    @default(MONTHLY)
+  stripeSubscriptionId   String?            @unique
+  stripeCustomerId       String?
+  paymentProvider        String             @default("FLUTTERWAVE")
+  externalSubscriptionId String?            @unique
+  currentPeriodStart     DateTime?
+  currentPeriodEnd     DateTime?
+  cancelAtPeriodEnd    Boolean            @default(false)
+  canceledAt           DateTime?
+  /// Custom negotiated price (enterprise offers), USD cents per interval.
+  customPriceCents     Int?
+  pastDueSince         DateTime?
+  paymentRetryCount    Int                @default(0)
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan         SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  invoices     Invoice[]
+
+  @@index([organizationId, status])
+  @@index([planId])
+}
+
+model Product {
+  id            String   @id @default(cuid())
+  code          String   @unique
+  name          String
+  tagline       String?
+  description   String?
+  isActive      Boolean  @default(true)
+  sortOrder     Int      @default(0)
+  /// Provider codes that can currently back this product.
+  providerCodes String[]
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  features ProductFeature[]
+}
+
+model ProductFeature {
+  id                 String  @id @default(cuid())
+  productId          String
+  label              String
+  description        String?
+  /// If set, the feature is only offered when the selected provider declares this capability.
+  requiredCapability String?
+  sortOrder          Int     @default(0)
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+
+  @@index([productId])
+}
+
+// ───────────────────────── Provider system ─────────────────────────
+
+model Provider {
+  id                String               @id @default(cuid())
+  code              String               @unique
+  name              String
+  kind              ProviderKind
+  isEnabled         Boolean              @default(false)
+  healthStatus      ProviderHealthStatus @default(UNCONFIGURED)
+  lastHealthCheckAt DateTime?
+  lastHealthError   String?
+  lastHealthLatencyMs Int?
+  /// Maximum concurrent resources Cloudbase will place on this provider. Null = unlimited.
+  capacityLimit     Int?
+  supportedProducts String[]
+  /// Non-secret provider configuration (e.g. organization slug, default project name).
+  config            Json                 @default("{}")
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+
+  credentials       ProviderCredential[]
+  regions           ProviderRegion[]
+  capabilities      ProviderCapability[]
+  databaseInstances DatabaseInstance[]
+  storageBuckets    StorageBucket[]
+  usageRecords      UsageRecord[]
+  providerCosts     ProviderCost[]
+}
+
+model ProviderCredential {
+  id               String    @id @default(cuid())
+  providerId       String
+  label            String    @default("default")
+  /// AES-256-GCM envelope produced by SecretCipher. Never returned by any API.
+  encryptedPayload String
+  keyVersion       Int       @default(1)
+  isActive         Boolean   @default(true)
+  rotatedAt        DateTime?
+  lastTestedAt     DateTime?
+  lastTestStatus   String?
+  lastTestError    String?
+  createdById      String?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, label])
+}
+
+model ProviderRegion {
+  id                 String   @id @default(cuid())
+  providerId         String
+  /// Cloudbase region code, e.g. "us-east".
+  code               String
+  displayName        String
+  /// Provider-native region identifier, e.g. "US_EAST_1" or "us-east-1".
+  providerRegionCode String
+  isEnabled          Boolean  @default(true)
+  createdAt          DateTime @default(now())
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, code])
+}
+
+model ProviderCapability {
+  id         String  @id @default(cuid())
+  providerId String
+  key        String
+  supported  Boolean @default(false)
+  notes      String?
+
+  provider Provider @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([providerId, key])
+}
+
+// ──────────────────── Databases & provisioning ────────────────────
+
+model DatabaseInstance {
+  id                  String           @id @default(cuid())
+  organizationId      String
+  createdById         String?
+  providerId          String
+  planId              String?
+  name                String
+  engine              DatabaseEngine
+  region              String
+  tier                String?
+  storageGb           Int?
+  highAvailability    Boolean          @default(false)
+  status              DeploymentStatus @default(PENDING)
+  statusMessage       String?
+  /// Provider-native resource identifier (Atlas cluster name, Supabase project ref, RDS identifier).
+  providerResourceId  String?
+  /// Provider-native parent scope (Atlas group/project id, Supabase organization).
+  providerProjectId   String?
+  host                String?
+  port                Int?
+  /// Non-secret connection metadata only.
+  connectionMetadata  Json             @default("{}")
+  /// Encrypted secret connection material (SecretCipher envelope).
+  encryptedConnection String?
+  backupRetentionDays Int              @default(7)
+  backupSchedule      String?
+  estimatedMonthlyCostCents Int?
+  lastReconciledAt    DateTime?
+  deletedAt           DateTime?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  provider     Provider     @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  plan         SubscriptionPlan? @relation(fields: [planId], references: [id], onDelete: SetNull)
+  deployments  DatabaseDeployment[]
+  jobs         DeploymentJob[]
+  users        DatabaseUser[]
+  backups      Backup[]
+  restores     BackupRestore[]
+
+  @@index([organizationId, status])
+  @@index([organizationId, deletedAt])
+  @@index([providerId, providerResourceId])
+  @@index([status])
+}
+
+/// One record per provisioning generation of an instance (initial create, re-provision, etc.).
+model DatabaseDeployment {
+  id                     String           @id @default(cuid())
+  instanceId             String
+  version                Int              @default(1)
+  status                 DeploymentStatus @default(PENDING)
+  providerDeploymentId   String?
+  config                 Json             @default("{}")
+  startedAt              DateTime?
+  readyAt                DateTime?
+  failedAt               DateTime?
+  failureReason          String?
+  estimatedMonthlyCostCents Int?
+  createdAt              DateTime         @default(now())
+  updatedAt              DateTime         @updatedAt
+
+  instance DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, version])
+}
+
+model DeploymentJob {
+  id             String           @id @default(cuid())
+  organizationId String
+  instanceId     String?
+  type           JobType
+  status         DeploymentStatus @default(PENDING)
+  /// Client-supplied or derived key; unique per organization so duplicate requests collapse into one job.
+  idempotencyKey String
+  attempts       Int              @default(0)
+  maxAttempts    Int              @default(5)
+  queueJobId     String?
+  lockedBy       String?
+  lockedAt       DateTime?
+  lockExpiresAt  DateTime?
+  timeoutAt      DateTime?
+  requestedById  String?
+  payload        Json             @default("{}")
+  result         Json?
+  errorCode      String?
+  errorMessage   String?
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  instance     DatabaseInstance?  @relation(fields: [instanceId], references: [id], onDelete: SetNull)
+  events       DeploymentJobEvent[]
+
+  @@unique([organizationId, idempotencyKey])
+  @@index([status, createdAt])
+  @@index([instanceId])
+}
+
+/// Append-only audit trail of every state transition of a job.
+model DeploymentJobEvent {
+  id        String           @id @default(cuid())
+  jobId     String
+  status    DeploymentStatus
+  message   String
+  metadata  Json             @default("{}")
+  createdAt DateTime         @default(now())
+
+  job DeploymentJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+
+  @@index([jobId, createdAt])
+}
+
+model DatabaseUser {
+  id                String             @id @default(cuid())
+  instanceId        String
+  username          String
+  roleName          String             @default("readWrite")
+  status            DatabaseUserStatus @default(ACTIVE)
+  providerUserId    String?
+  /// Password is shown once at creation/rotation and only an encrypted copy is retained for the worker.
+  encryptedPassword String?
+  lastRotatedAt     DateTime?
+  deletedAt         DateTime?
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
+
+  instance DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@unique([instanceId, username])
+}
+
+model Backup {
+  id               String       @id @default(cuid())
+  organizationId   String
+  instanceId       String
+  providerBackupId String?
+  type             BackupType   @default(MANUAL)
+  status           BackupStatus @default(PENDING)
+  sizeBytes        BigInt?
+  requestedById    String?
+  startedAt        DateTime?
+  completedAt      DateTime?
+  expiresAt        DateTime?
+  failureReason    String?
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  instance     DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+  restores     BackupRestore[]
+
+  @@index([organizationId, createdAt])
+  @@index([instanceId, status])
+}
+
+/// Restoration history.
+model BackupRestore {
+  id            String       @id @default(cuid())
+  backupId      String
+  instanceId    String
+  status        BackupStatus @default(PENDING)
+  requestedById String?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  failureReason String?
+  createdAt     DateTime     @default(now())
+
+  backup   Backup           @relation(fields: [backupId], references: [id], onDelete: Cascade)
+  instance DatabaseInstance @relation(fields: [instanceId], references: [id], onDelete: Cascade)
+
+  @@index([instanceId, createdAt])
+}
+
+model StorageBucket {
+  id                 String       @id @default(cuid())
+  organizationId     String
+  providerId         String
+  createdById        String?
+  name               String
+  /// Globally-unique name used at the provider (prefixed with the organization).
+  providerBucketName String       @unique
+  region             String?
+  access             BucketAccess @default(PRIVATE)
+  objectCount        Int          @default(0)
+  sizeBytes          BigInt       @default(0)
+  lastUsageSyncAt    DateTime?
+  deletedAt          DateTime?
+  createdAt          DateTime     @default(now())
+  updatedAt          DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  provider     Provider     @relation(fields: [providerId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, deletedAt])
+}
+
+model ApiKey {
+  id             String    @id @default(cuid())
+  organizationId String
+  createdById    String
+  name           String
+  /// Non-secret display prefix, e.g. "cb_live_ab12cd34".
+  prefix         String    @unique
+  /// SHA-256 of the full key. The raw key is shown exactly once at creation.
+  keyHash        String    @unique
+  scopes         String[]
+  lastUsedAt     DateTime?
+  lastUsedIp     String?
+  expiresAt      DateTime?
+  revokedAt      DateTime?
+  createdAt      DateTime  @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User         @relation(fields: [createdById], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, revokedAt])
+}
+
+// ───────────────────── Usage, cost & billing ─────────────────────
+
+model UsageRecord {
+  id                   String               @id @default(cuid())
+  organizationId       String
+  customerId           String?
+  resourceId           String?
+  resourceType         String?
+  providerId           String?
+  usageType            UsageType
+  quantity             Decimal              @db.Decimal(20, 6)
+  unit                 String
+  /// Timestamp the usage applies to.
+  recordedAt           DateTime
+  source               String
+  estimatedCostCents   Int                  @default(0)
+  reconciliationStatus ReconciliationStatus @default(ESTIMATED)
+  /// Deterministic key (org + resource + type + period) so metering is idempotent.
+  idempotencyKey       String               @unique
+  createdAt            DateTime             @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  customer     User?        @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  provider     Provider?    @relation(fields: [providerId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, recordedAt])
+  @@index([organizationId, usageType, recordedAt])
+  @@index([resourceId])
+}
+
+model UsageSummary {
+  id                  String        @id @default(cuid())
+  organizationId      String
+  period              SummaryPeriod
+  periodStart         DateTime
+  usageType           UsageType
+  quantity            Decimal       @db.Decimal(20, 6)
+  unit                String
+  estimatedCostCents  Int           @default(0)
+  finalizedCostCents  Int           @default(0)
+  updatedAt           DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([organizationId, period, periodStart, usageType])
+  @@index([organizationId, period, periodStart])
+}
+
+model ProviderCost {
+  id                   String               @id @default(cuid())
+  providerId           String
+  organizationId       String?
+  resourceId           String?
+  periodStart          DateTime
+  periodEnd            DateTime
+  amountCents          Int
+  currency             String               @default("USD")
+  source               String               @default("ESTIMATE")
+  reconciliationStatus ReconciliationStatus @default(ESTIMATED)
+  idempotencyKey       String               @unique
+  createdAt            DateTime             @default(now())
+
+  provider     Provider      @relation(fields: [providerId], references: [id], onDelete: Restrict)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([providerId, periodStart])
+  @@index([organizationId, periodStart])
+}
+
+model Invoice {
+  id               String        @id @default(cuid())
+  organizationId   String
+  subscriptionId   String?
+  stripeInvoiceId   String?       @unique
+  externalInvoiceId String?       @unique
+  number            String?
+  status           InvoiceStatus @default(DRAFT)
+  amountDueCents   Int           @default(0)
+  amountPaidCents  Int           @default(0)
+  currency         String        @default("USD")
+  periodStart      DateTime?
+  periodEnd        DateTime?
+  hostedInvoiceUrl String?
+  pdfUrl           String?
+  issuedAt         DateTime?
+  paidAt           DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  payments     Payment[]
+
+  @@index([organizationId, createdAt])
+}
+
+model Payment {
+  id                    String        @id @default(cuid())
+  organizationId        String
+  invoiceId             String?
+  stripePaymentIntentId String?       @unique
+  paymentProvider       String        @default("FLUTTERWAVE")
+  externalTransactionId String?       @unique
+  txRef                 String?       @unique
+  amountCents           Int
+  refundedCents         Int           @default(0)
+  currency              String        @default("USD")
+  status                PaymentStatus @default(PENDING)
+  failureCode           String?
+  failureMessage        String?
+  paidAt                DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+  invoice      Invoice?     @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+}
+
+/// Immutable internal ledger. Amounts are signed USD cents (charges positive, credits/refunds negative).
+model BillingLedgerEntry {
+  id             String                 @id @default(cuid())
+  organizationId String?
+  type           BillingLedgerEntryType
+  amountCents    Int
+  currency       String                 @default("USD")
+  description    String
+  referenceType  String?
+  referenceId    String?
+  /// Prevents double-posting of the same charge / webhook / metering period.
+  idempotencyKey String                 @unique
+  isFinal        Boolean                @default(false)
+  createdAt      DateTime               @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Restrict)
+
+  @@index([organizationId, createdAt])
+  @@index([type, createdAt])
+}
+
+// ───────────────────────── Support & comms ─────────────────────────
+
+model SupportTicket {
+  id             String         @id @default(cuid())
+  organizationId String
+  createdById    String
+  assignedToId   String?
+  subject        String
+  category       TicketCategory @default(TECHNICAL)
+  priority       TicketPriority @default(NORMAL)
+  status         TicketStatus   @default(OPEN)
+  resolvedAt     DateTime?
+  closedAt       DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy    User            @relation("TicketCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  assignedTo   User?           @relation("TicketAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+  messages     SupportMessage[]
+
+  @@index([organizationId, status])
+  @@index([assignedToId, status])
+  @@index([status, priority])
+}
+
+model SupportMessage {
+  id          String   @id @default(cuid())
+  ticketId    String
+  authorId    String
+  body        String
+  /// Internal notes are visible to staff only.
+  isInternal  Boolean  @default(false)
+  /// [{ name, size, contentType, storageKey }]
+  attachments Json     @default("[]")
+  createdAt   DateTime @default(now())
+
+  ticket SupportTicket @relation(fields: [ticketId], references: [id], onDelete: Cascade)
+  author User          @relation(fields: [authorId], references: [id], onDelete: Restrict)
+
+  @@index([ticketId, createdAt])
+}
+
+model Notification {
+  id             String    @id @default(cuid())
+  userId         String?
+  organizationId String?
+  type           String
+  title          String
+  body           String?
+  metadata       Json      @default("{}")
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  user         User?         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([userId, readAt])
+  @@index([organizationId, createdAt])
+}
+
+model Announcement {
+  id          String    @id @default(cuid())
+  title       String
+  body        String
+  severity    String    @default("info")
+  isActive    Boolean   @default(true)
+  publishedAt DateTime  @default(now())
+  expiresAt   DateTime?
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([isActive, publishedAt])
+}
+
+model ContactSalesLead {
+  id        String     @id @default(cuid())
+  name      String
+  email     String
+  company   String
+  teamSize  String?
+  message   String
+  status    LeadStatus @default(NEW)
+  createdAt DateTime   @default(now())
+
+  @@index([status, createdAt])
+}
+
+// ─────────────────── Platform operations & compliance ───────────────────
+
+model AuditLog {
+  id             String    @id @default(cuid())
+  actorId        String?
+  actorType      ActorType @default(USER)
+  organizationId String?
+  action         String
+  resourceType   String
+  resourceId     String?
+  /// Mandatory for sensitive administrative operations (e.g. account suspension).
+  reason         String?
+  ipAddress      String?
+  userAgent      String?
+  requestId      String?
+  /// Must never contain secrets; callers pass data through redactSensitiveData().
+  metadata       Json      @default("{}")
+  createdAt      DateTime  @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+  @@index([resourceType, resourceId])
+}
+
+model WebhookEvent {
+  id          String             @id @default(cuid())
+  source      String
+  /// Provider event id (e.g. Stripe evt_...). Unique per source for idempotent handling.
+  eventId     String
+  type        String
+  payload     Json
+  status      WebhookEventStatus @default(RECEIVED)
+  attempts    Int                @default(0)
+  error       String?
+  receivedAt  DateTime           @default(now())
+  processedAt DateTime?
+
+  @@unique([source, eventId])
+  @@index([status, receivedAt])
+}
+
+model SystemSetting {
+  key         String   @id
+  value       Json
+  description String?
+  updatedById String?
+  updatedAt   DateTime @updatedAt
+}
+
+model StatusIncident {
+  id           String          @id @default(cuid())
+  title        String
+  body         String
+  status       IncidentStatus  @default(INVESTIGATING)
+  impact       ComponentStatus @default(DEGRADED_PERFORMANCE)
+  /// Affected platform component key, e.g. "api", "provisioning", "provider:mongodb-atlas".
+  componentKey String?
+  isScheduled  Boolean         @default(false)
+  scheduledFor DateTime?
+  scheduledUntil DateTime?
+  startedAt    DateTime        @default(now())
+  resolvedAt   DateTime?
+  /// [{ at, status, message }]
+  updates      Json            @default("[]")
+  createdById  String?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+
+  @@index([status, startedAt])
+  @@index([componentKey])
+}
