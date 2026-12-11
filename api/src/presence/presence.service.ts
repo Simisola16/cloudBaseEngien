@@ -3,6 +3,7 @@ import { Injectable } from '@nestjs/common';
 import { sanitizePlainText } from '@cloudbase/security';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
+import { extractClientIp, isPrivateOrLoopbackIp } from '../common/client-ip';
 
 export type PresenceStatus = 'ONLINE' | 'IDLE' | 'OFFLINE';
 
@@ -81,19 +82,7 @@ function firstHeader(headers: Record<string, string | string[] | undefined>, key
 }
 
 function normalizeIp(rawIp: string | undefined, headers: Record<string, string | string[] | undefined>): string | null {
-  const xff = firstHeader(headers, 'x-forwarded-for');
-  const candidate = (xff ? xff.split(',')[0]?.trim() : undefined) || firstHeader(headers, 'cf-connecting-ip') || rawIp || '';
-  if (!candidate) return null;
-  return candidate.replace(/^::ffff:/i, '');
-}
-
-function isPrivateOrLoopbackIp(ip: string | null): boolean {
-  if (!ip) return true;
-  if (ip === '127.0.0.1' || ip === '::1' || ip === 'localhost') return true;
-  if (ip.startsWith('10.') || ip.startsWith('192.168.') || ip.startsWith('169.254.')) return true;
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(ip)) return true;
-  if (ip.startsWith('fc') || ip.startsWith('fd') || ip.startsWith('fe80:')) return true;
-  return false;
+  return extractClientIp(rawIp, headers);
 }
 
 function parseFiniteNumber(value: unknown, min: number, max: number): number | null {
@@ -193,32 +182,76 @@ export class PresenceService {
         signal: controller.signal,
       });
       clearTimeout(timeout);
-      if (!res.ok) return null;
-      const json = (await res.json()) as {
-        success?: boolean;
-        country?: string;
-        country_code?: string;
-        region?: string;
-        city?: string;
-        latitude?: number;
-        longitude?: number;
-        timezone?: { id?: string };
-      };
-      if (json.success === false) return null;
-      const data: Partial<GeoResult> = {
-        country: json.country ?? null,
-        countryCode: json.country_code ? json.country_code.toUpperCase() : null,
-        region: json.region ?? null,
-        city: json.city ?? null,
-        latitude: typeof json.latitude === 'number' ? json.latitude : null,
-        longitude: typeof json.longitude === 'number' ? json.longitude : null,
-        timezone: json.timezone?.id ?? null,
-      };
-      this.ipGeoCache.set(cacheKey, { expiresAt: Date.now() + GEO_CACHE_TTL_MS, data });
-      return data;
+      if (res.ok) {
+        const json = (await res.json()) as {
+          success?: boolean;
+          country?: string;
+          country_code?: string;
+          region?: string;
+          city?: string;
+          latitude?: number;
+          longitude?: number;
+          timezone?: { id?: string };
+        };
+        if (json.success !== false && (json.country || json.city || typeof json.latitude === 'number')) {
+          const data: Partial<GeoResult> = {
+            country: json.country ?? null,
+            countryCode: json.country_code ? json.country_code.toUpperCase() : null,
+            region: json.region ?? null,
+            city: json.city ?? null,
+            latitude: typeof json.latitude === 'number' ? json.latitude : null,
+            longitude: typeof json.longitude === 'number' ? json.longitude : null,
+            timezone: json.timezone?.id ?? null,
+          };
+          this.ipGeoCache.set(cacheKey, { expiresAt: Date.now() + GEO_CACHE_TTL_MS, data });
+          return data;
+        }
+      }
     } catch {
-      return null;
+      // Fall through to secondary geo provider
     }
+
+    // Secondary free IP geolocation fallback (get.geojs.io) when ipwho.is is throttled or unreachable
+    if (!isPrivate && ip) {
+      try {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 2500);
+        const res = await fetch(`https://get.geojs.io/v1/ip/geo/${encodeURIComponent(ip)}.json`, {
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        clearTimeout(timeout);
+        if (res.ok) {
+          const json = (await res.json()) as {
+            country?: string;
+            country_code?: string;
+            region?: string;
+            city?: string;
+            latitude?: string | number;
+            longitude?: string | number;
+            timezone?: string;
+          };
+          const lat = parseFiniteNumber(json.latitude, -90, 90);
+          const lon = parseFiniteNumber(json.longitude, -180, 180);
+          if (json.country || json.city || lat !== null) {
+            const data: Partial<GeoResult> = {
+              country: json.country ?? null,
+              countryCode: json.country_code ? json.country_code.toUpperCase() : null,
+              region: json.region ?? null,
+              city: json.city ?? null,
+              latitude: lat,
+              longitude: lon,
+              timezone: json.timezone ?? null,
+            };
+            this.ipGeoCache.set(cacheKey, { expiresAt: Date.now() + GEO_CACHE_TTL_MS, data });
+            return data;
+          }
+        }
+      } catch {
+        return null;
+      }
+    }
+    return null;
   }
 
   private extractEdgeHeaderGeo(headers: Record<string, string | string[] | undefined>): Partial<GeoResult> | null {

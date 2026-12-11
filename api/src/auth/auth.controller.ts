@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Post, Req, 
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { CurrentAuth, Public, type AuthContext, type AuthedRequest } from '../common/auth.guard';
+import { extractClientIp } from '../common/client-ip';
 import { AppConfigService } from '../common/config.service';
 import { AuthService } from './auth.service';
 
@@ -30,7 +31,7 @@ export class AuthController {
   @Post('register')
   async register(@Body() body: unknown, @Req() req: AuthedRequest) {
     return this.authService.register(body, {
-      ip: req.ip,
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
       userAgent: req.header('user-agent'),
       requestId: req.requestId,
     });
@@ -55,7 +56,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   async login(@Body() body: unknown, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
     const result = await this.authService.login(body, {
-      ip: req.ip,
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
       userAgent: req.header('user-agent'),
       requestId: req.requestId,
     });
@@ -73,7 +74,7 @@ export class AuthController {
   async refresh(@Body() body: { refreshToken?: string }, @Req() req: AuthedRequest, @Res({ passthrough: true }) res: Response) {
     const token = req.cookies?.[REFRESH_COOKIE] ?? body?.refreshToken;
     const result = await this.authService.refresh(token, {
-      ip: req.ip,
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
       userAgent: req.header('user-agent'),
       requestId: req.requestId,
     });
@@ -124,7 +125,10 @@ export class AuthController {
   @ApiBearerAuth()
   @Post('mfa/enable')
   async enableMfa(@CurrentAuth() auth: AuthContext, @Body() body: { token: string }, @Req() req: AuthedRequest) {
-    return this.authService.enableMfa(auth.userId, body?.token, { ip: req.ip, requestId: req.requestId });
+    return this.authService.enableMfa(auth.userId, body?.token, {
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
+      requestId: req.requestId,
+    });
   }
 
   @ApiBearerAuth()
@@ -134,7 +138,10 @@ export class AuthController {
     @Body() body: { password: string; token: string },
     @Req() req: AuthedRequest,
   ) {
-    return this.authService.disableMfa(auth.userId, body?.password, body?.token, { ip: req.ip, requestId: req.requestId });
+    return this.authService.disableMfa(auth.userId, body?.password, body?.token, {
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
+      requestId: req.requestId,
+    });
   }
 
   @ApiBearerAuth()

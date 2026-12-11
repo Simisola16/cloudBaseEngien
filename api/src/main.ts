@@ -31,10 +31,10 @@ async function bootstrap() {
 
   const { config } = app.get(AppConfigService);
 
-  // Trust Render / reverse-proxy headers (X-Forwarded-For, X-Forwarded-Proto) for real client IPs and Secure cookies
+  // Trust Cloudflare + Render 2-hop reverse-proxy headers (X-Forwarded-For, X-Forwarded-Proto) for real client IPs and Secure cookies
   const httpInstance = app.getHttpAdapter().getInstance();
   if (typeof httpInstance?.set === 'function') {
-    httpInstance.set('trust proxy', 1);
+    httpInstance.set('trust proxy', 2);
   }
 
   app.use(helmet({ contentSecurityPolicy: false }));
