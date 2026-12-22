@@ -442,6 +442,45 @@ describe('PayPalBilling (USD)', () => {
         { id: 'evt_1' },
       ),
     ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE', statusCode: 400 });
+
+    // Never serialize clientSecret or cached tokens via JSON.stringify
+    const serialized = JSON.stringify(pp);
+    expect(serialized).not.toContain('sec_mock');
+    expect(serialized).not.toContain('tok_mock');
+
+    // Reject untrusted cert URLs and reject sandbox cert URLs in live mode
+    const livePp = new PayPalBilling({
+      clientId: 'cid_live',
+      clientSecret: 'sec_live_never_leak',
+      webhookId: 'WH_LIVE_1',
+      mode: 'live',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+    expect(JSON.stringify(livePp)).not.toContain('sec_live_never_leak');
+    await expect(
+      livePp.verifyWebhookSignature(
+        {
+          authAlgo: 'SHA256withRSA',
+          certUrl: 'https://evil.example/cert.pem',
+          transmissionId: 'tx_2',
+          transmissionSig: 'sig',
+          transmissionTime: '2026-12-22T12:00:00Z',
+        },
+        { id: 'evt_2' },
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE', statusCode: 400 });
+    await expect(
+      livePp.verifyWebhookSignature(
+        {
+          authAlgo: 'SHA256withRSA',
+          certUrl: 'https://api.sandbox.paypal.com/cert.pem',
+          transmissionId: 'tx_3',
+          transmissionSig: 'sig',
+          transmissionTime: '2026-12-22T12:00:00Z',
+        },
+        { id: 'evt_3' },
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE', statusCode: 400 });
   });
 
   it('authenticates, creates USD product/plan/subscription checkout, verifies, cancels, and refunds', async () => {

@@ -358,7 +358,7 @@ export class SubscriptionsController {
     if (this.appConfig.config.paymentProvider === 'paypal') {
       throw new AppError(
         'CAPABILITY_UNSUPPORTED',
-        'PayPal subscriptions are managed directly inside CloudBase Billing (plan switches, cancellations, and USD invoices).',
+        'Subscriptions are managed directly inside CloudBase Billing (plan switches, cancellations, and USD PDF invoices).',
         HttpStatus.CONFLICT,
       );
     }
@@ -460,7 +460,9 @@ export class SubscriptionsController {
     if (current.paymentProvider === 'PAYPAL' || this.appConfig.config.paymentProvider === 'paypal') {
       if (this.appConfig.paypal.isConfigured && current.externalSubscriptionId?.startsWith('pp_sub_')) {
         const ppSubId = current.externalSubscriptionId.replace(/^pp_sub_/, '');
-        await this.appConfig.paypal.cancelSubscription(ppSubId).catch(() => {});
+        if (!ppSubId.startsWith('ord_') && !ppSubId.startsWith('sale_')) {
+          await this.appConfig.paypal.cancelSubscription(ppSubId).catch(() => {});
+        }
       }
     } else if (current.paymentProvider === 'FLUTTERWAVE' || this.appConfig.config.paymentProvider === 'flutterwave') {
       if (this.appConfig.flutterwave.isConfigured) {

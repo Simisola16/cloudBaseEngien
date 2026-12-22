@@ -272,6 +272,19 @@ export class PayPalBilling {
     return this.clientId;
   }
 
+  /** Prevent accidental secret serialization in logs, JSON.stringify, or util.inspect. */
+  toJSON() {
+    return {
+      mode: this.mode,
+      isConfigured: this.isConfigured,
+      isWebhookConfigured: this.isWebhookConfigured,
+    };
+  }
+
+  [Symbol.for('nodejs.util.inspect.custom')]() {
+    return this.toJSON();
+  }
+
   private requireCredentials(): { clientId: string; clientSecret: string } {
     if (!this.clientId || !this.clientSecret) {
       throw new PayPalBillingError(
@@ -624,6 +637,21 @@ export class PayPalBilling {
       !headers.transmissionTime
     ) {
       throw new PayPalBillingError('INVALID_SIGNATURE', 'Missing required PayPal webhook signature headers.', 400);
+    }
+
+    // Strict SSRF & certificate-origin defense before delegating signature verification
+    let parsedCertUrl: URL;
+    try {
+      parsedCertUrl = new URL(headers.certUrl);
+    } catch {
+      throw new PayPalBillingError('INVALID_SIGNATURE', 'Invalid PayPal webhook certificate URL.', 400);
+    }
+    const allowedCertHosts =
+      this.mode === 'live'
+        ? new Set(['api.paypal.com', 'api-m.paypal.com'])
+        : new Set(['api.sandbox.paypal.com', 'api-m.sandbox.paypal.com', 'api.paypal.com', 'api-m.paypal.com']);
+    if (parsedCertUrl.protocol !== 'https:' || !allowedCertHosts.has(parsedCertUrl.hostname.toLowerCase())) {
+      throw new PayPalBillingError('INVALID_SIGNATURE', 'Untrusted PayPal webhook certificate host.', 400);
     }
     const res = await this.request<{ verification_status?: string }>('/v1/notifications/verify-webhook-signature', {
       method: 'POST',

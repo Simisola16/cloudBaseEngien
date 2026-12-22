@@ -6,7 +6,11 @@ import { z } from 'zod';
  * provider is reported honestly as UNCONFIGURED instead of being faked.
  */
 
-const empty = (v: unknown) => (typeof v === 'string' && v.trim() === '' ? undefined : v);
+const empty = (v: unknown) => {
+  if (typeof v !== 'string') return v;
+  const trimmed = v.trim();
+  return trimmed === '' ? undefined : trimmed;
+};
 const optionalString = z.preprocess(empty, z.string().optional());
 
 const envSchema = z.object({
@@ -164,6 +168,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
   }
   if (e.APP_ENV === 'production' && (e.FLUTTERWAVE_SECRET_KEY ?? '').startsWith('FLWSECK_TEST')) {
     issues.push('FLUTTERWAVE_SECRET_KEY is a test-mode key; production requires live keys');
+  }
+  if (Boolean(e.PAYPAL_CLIENT_ID) !== Boolean(e.PAYPAL_CLIENT_SECRET)) {
+    issues.push('Both PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET must be set together');
   }
   if (issues.length > 0) throw new ConfigValidationError(issues);
 

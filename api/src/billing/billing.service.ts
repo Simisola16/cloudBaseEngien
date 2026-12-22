@@ -114,6 +114,20 @@ export class BillingService {
         }
 
         if (organizationId && planCode) {
+          const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
+          if (plan && plan.monthlyPriceCents !== null && !plan.isCustomPricing) {
+            const expected = priceForInterval(
+              {
+                monthlyPriceCents: plan.monthlyPriceCents,
+                annualDiscountPercent: Number(plan.annualDiscountPercent),
+                isCustomPricing: false,
+              },
+              interval,
+            );
+            if (expected.amountCents !== null && effect.amountCents < expected.amountCents) {
+              throw new AppError('PAYMENT_REQUIRED', 'Webhook payment amount is less than required plan price.', HttpStatus.BAD_REQUEST);
+            }
+          }
           await this.applyVerifiedPayPalSale({
             organizationId,
             planCode,
@@ -166,8 +180,8 @@ export class BillingService {
           await this.notifications.create({
             organizationId: orgId,
             type: 'billing.payment_failed',
-            title: 'PayPal subscription payment failed',
-            body: 'Your USD PayPal subscription renewal could not be completed. Please update your PayPal funding method.',
+            title: 'Subscription payment failed',
+            body: 'Your USD subscription payment could not be completed. Please update your card details in Billing.',
             metadata: { subscriptionId: effect.subscriptionId },
           });
         }
@@ -203,7 +217,7 @@ export class BillingService {
               type: 'REFUND',
               amountCents: -Math.abs(effect.amountCents),
               currency: 'USD',
-              description: `PayPal refund ${effect.refundId}`,
+              description: `Subscription refund ${effect.refundId}`,
               referenceType: 'Payment',
               referenceId: payment.id,
               idempotencyKey: key,
@@ -308,7 +322,7 @@ export class BillingService {
     if (captured.status !== 'COMPLETED') {
       throw new AppError(
         'PAYMENT_REQUIRED',
-        `Card/PayPal payment was not completed (status: ${captured.status}).`,
+        `Card payment was not completed (status: ${captured.status}).`,
         HttpStatus.PAYMENT_REQUIRED,
       );
     }
@@ -515,7 +529,7 @@ export class BillingService {
     });
 
     const externalInvoiceId = `pp_inv_${params.saleId}`;
-    const invoiceNumber = `CB-PP-${params.saleId.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()}`;
+    const invoiceNumber = `CB-INV-${params.saleId.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()}`;
 
     const invoice = await this.prisma.invoice.upsert({
       where: { externalInvoiceId },
