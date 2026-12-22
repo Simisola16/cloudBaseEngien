@@ -194,7 +194,7 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
           const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
             vaultTokenId: pm.vaultTokenId,
             amountCents,
-            description: `CloudBase ${sub.plan.name} Auto-Renewal (${interval} USD)`,
+            description: `Database Orbit ${sub.plan.name} Renewal (${interval} USD)`,
             customId,
             idempotencyKey: cycleIdempotencyKey,
             isSubsequentRenewal: true,
@@ -273,7 +273,7 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
             organizationId: sub.organizationId,
             type: 'billing.auto_charge_failed',
             title: 'Automatic subscription charge failed',
-            body: `Could not automatically charge card ending in ${pm.last4} for CloudBase ${sub.plan.name}. Please update your default card in Payment Settings.`,
+            body: `Could not process renewal for card ending in ${pm.last4} on Database Orbit ${sub.plan.name}. Please update your default card in Payment Settings.`,
             metadata: { subscriptionId: sub.id, attempts },
           });
 

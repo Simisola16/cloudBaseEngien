@@ -243,7 +243,7 @@ export class SubscriptionsController {
 
     if (!paypalProductId) {
       paypalProductId = await this.appConfig.paypal.ensureProduct({
-        name: 'CloudBase Cloud Database Infrastructure',
+        name: 'Database Orbit Cloud Database Infrastructure',
         description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
       });
       await this.prisma.subscriptionPlan.update({
@@ -259,15 +259,15 @@ export class SubscriptionsController {
       try {
         createdPlan = await this.appConfig.paypal.createBillingPlan({
           productId: paypalProductId,
-          name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
-          description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
+          name: `Database Orbit ${plan.name} (${intervalLabel} USD)`,
+          description: plan.description ?? `Database Orbit ${plan.name} plan billed in USD`,
           amountCents: priced.amountCents,
           interval,
         });
       } catch {
         // Cached productId may be from another environment; recreate product & retry once
         paypalProductId = await this.appConfig.paypal.ensureProduct({
-          name: 'CloudBase Cloud Database Infrastructure',
+          name: 'Database Orbit Cloud Database Infrastructure',
           description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
         });
         await this.prisma.subscriptionPlan.update({
@@ -276,8 +276,8 @@ export class SubscriptionsController {
         });
         createdPlan = await this.appConfig.paypal.createBillingPlan({
           productId: paypalProductId,
-          name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
-          description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
+          name: `Database Orbit ${plan.name} (${intervalLabel} USD)`,
+          description: plan.description ?? `Database Orbit ${plan.name} plan billed in USD`,
           amountCents: priced.amountCents,
           interval,
         });
@@ -329,7 +329,7 @@ export class SubscriptionsController {
       customId,
       customerEmail: org.billingEmail ?? auth.email,
       customerName: auth.name || org.name,
-      brandName: 'CloudBase',
+      brandName: 'Database Orbit',
       returnUrl: `${webUrl}/dashboard/billing?provider=paypal&status=approved`,
       cancelUrl: `${webUrl}/dashboard/billing?provider=paypal&status=cancelled`,
     });
@@ -411,7 +411,7 @@ export class SubscriptionsController {
       let flwPlanId = legacyInterval === 'ANNUAL' ? plan.flutterwaveAnnualPlanId : plan.flutterwaveMonthlyPlanId;
       if (!flwPlanId) {
         const createdPlan = await this.appConfig.flutterwave.createPaymentPlan({
-          name: `Cloudbase ${plan.name} (${legacyInterval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
+          name: `Database Orbit ${plan.name} (${legacyInterval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
           amountCents,
           interval: legacyInterval,
         });
@@ -522,14 +522,14 @@ export class SubscriptionsController {
     if (this.appConfig.config.paymentProvider === 'paypal') {
       throw new AppError(
         'CAPABILITY_UNSUPPORTED',
-        'Subscriptions are managed directly inside CloudBase Billing (plan switches, cancellations, and USD PDF invoices).',
+        'Subscriptions are managed directly inside Database Orbit Billing (plan switches, cancellations, and USD PDF invoices).',
         HttpStatus.CONFLICT,
       );
     }
     if (this.appConfig.config.paymentProvider === 'flutterwave') {
       throw new AppError(
         'CAPABILITY_UNSUPPORTED',
-        'Flutterwave billing is managed directly inside Cloudbase Billing (plan upgrades, cancellations, and USD invoices).',
+        'Flutterwave billing is managed directly inside Database Orbit Billing (plan upgrades, cancellations, and USD invoices).',
         HttpStatus.CONFLICT,
       );
     }

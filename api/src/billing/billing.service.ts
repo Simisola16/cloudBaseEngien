@@ -297,7 +297,7 @@ export class BillingService {
           : params.interval === 'ANNUAL'
             ? 'Annual'
             : 'Monthly';
-    const description = `CloudBase ${plan.name} Plan (${intervalLabel} USD)`;
+    const description = `Database Orbit ${plan.name} Plan (${intervalLabel} USD)`;
 
     const order = await this.appConfig.paypal.createOrder({
       amountCents,
@@ -660,7 +660,7 @@ export class BillingService {
         type: 'SUBSCRIPTION_CHARGE',
         amountCents: params.amountCents,
         currency: 'USD',
-        description: `CloudBase USD subscription payment (${plan.name} · ${params.interval})`,
+        description: `Database Orbit USD subscription payment (${plan.name} · ${params.interval})`,
         referenceType: 'Invoice',
         referenceId: invoice.id,
         idempotencyKey: key,
@@ -1142,7 +1142,7 @@ export class BillingService {
     const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
       vaultTokenId: pm.vaultTokenId,
       amountCents: priced.amountCents,
-      description: `CloudBase ${plan.name} (${params.interval} USD)`,
+      description: `Database Orbit ${plan.name} (${params.interval} USD)`,
       customId,
       idempotencyKey,
       isSubsequentRenewal: false,
@@ -1230,7 +1230,7 @@ export class BillingService {
 
     const lineItems: InvoicePdfLineItem[] = [
       {
-        description: plan ? `CloudBase ${plan.name} Plan (${interval} Subscription)` : 'CloudBase Infrastructure Subscription',
+        description: plan ? `Database Orbit ${plan.name} Plan (${interval} Subscription)` : 'Database Orbit Infrastructure Subscription',
         subtext: entParts.length > 0 ? entParts.join(' · ') : 'Managed multi-provider cloud database & backend infrastructure',
         quantity: 1,
         unitPriceCents: inv.amountDueCents,
@@ -1268,7 +1268,7 @@ export class BillingService {
     };
 
     const buffer = await this.invoicePdf.generateInvoicePdf(pdfData);
-    const safeFilename = `CloudBase-Invoice-${invoiceNumber.replace(/[^A-Za-z0-9_-]/g, '')}.pdf`;
+    const safeFilename = `DatabaseOrbit-Invoice-${invoiceNumber.replace(/[^A-Za-z0-9_-]/g, '')}.pdf`;
     return { buffer, filename: safeFilename, invoiceNumber };
   }
 
@@ -1298,8 +1298,8 @@ export class BillingService {
     const rawInt = inv.subscription?.interval;
     const intLabel = rawInt === 'DAILY' ? 'Daily' : rawInt === 'WEEKLY' ? 'Weekly' : rawInt === 'ANNUAL' ? 'Annual' : 'Monthly';
     const planLabel = inv.subscription?.plan?.name
-      ? `CloudBase ${inv.subscription.plan.name} (${intLabel})`
-      : 'CloudBase Infrastructure Plan';
+      ? `Database Orbit ${inv.subscription.plan.name} (${intLabel})`
+      : 'Database Orbit Infrastructure Plan';
 
     const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
     const template = this.emailService.buildInvoiceEmailTemplate({

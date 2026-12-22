@@ -289,7 +289,7 @@ async function seedPlans(): Promise<void> {
 const PRODUCT_SEEDS = [
   {
     code: 'database',
-    name: 'Cloudbase Database',
+    name: 'Database Orbit Managed Databases',
     tagline: 'Managed database infrastructure across supported providers.',
     sortOrder: 1,
     providerCodes: ['mongodb-atlas', 'supabase', 'aws-rds'],
@@ -306,7 +306,7 @@ const PRODUCT_SEEDS = [
   },
   {
     code: 'mongodb',
-    name: 'Cloudbase MongoDB',
+    name: 'Database Orbit MongoDB',
     tagline: 'Managed MongoDB clusters through MongoDB Atlas.',
     sortOrder: 2,
     providerCodes: ['mongodb-atlas'],
@@ -323,7 +323,7 @@ const PRODUCT_SEEDS = [
   },
   {
     code: 'postgresql',
-    name: 'Cloudbase PostgreSQL',
+    name: 'Database Orbit PostgreSQL',
     tagline: 'Managed PostgreSQL through supported providers, initially Supabase.',
     sortOrder: 3,
     providerCodes: ['supabase', 'aws-rds'],
@@ -338,7 +338,7 @@ const PRODUCT_SEEDS = [
   },
   {
     code: 'backend',
-    name: 'Cloudbase Backend',
+    name: 'Database Orbit Backend',
     tagline: 'Backend infrastructure through supported integrations.',
     sortOrder: 4,
     providerCodes: ['supabase'],
@@ -353,7 +353,7 @@ const PRODUCT_SEEDS = [
   },
   {
     code: 'storage',
-    name: 'Cloudbase Storage',
+    name: 'Database Orbit Storage',
     tagline: 'S3-compatible object storage on Cloudflare R2.',
     sortOrder: 5,
     providerCodes: ['cloudflare-r2'],
@@ -369,7 +369,7 @@ const PRODUCT_SEEDS = [
   },
   {
     code: 'enterprise',
-    name: 'Cloudbase Enterprise',
+    name: 'Database Orbit Enterprise',
     tagline: 'Enterprise infrastructure management.',
     sortOrder: 6,
     providerCodes: ['mongodb-atlas', 'supabase', 'aws-rds', 'cloudflare-r2'],
@@ -433,7 +433,7 @@ const PROVIDER_SEEDS: ProviderSeed[] = [
       supportsMetrics: [true, 'Process-level measurements via the Atlas Administration API.'],
       supportsManualBackup: [true, 'Cloud backup snapshots require a dedicated tier (M10+).'],
       supportsBackupRestore: [true, 'Restore uses Atlas cloud backup snapshots on dedicated tiers.'],
-      supportsPointInTimeRecovery: [false, 'Continuous cloud backup is not enabled by Cloudbase by default.'],
+      supportsPointInTimeRecovery: [false, 'Continuous cloud backup is not enabled by Database Orbit by default.'],
       supportsDatabaseUsers: [true],
       supportsNetworkAccessRules: [true],
       supportsCredentialRotation: [true],
@@ -543,7 +543,7 @@ async function seedSettings(): Promise<void> {
   const defaults: Array<[string, unknown, string]> = [
     ['billing.annualDiscountPercentDefault', 17, 'Default annual billing discount for new plans (percent).'],
     ['billing.paymentRetryMaxAttempts', 4, 'Maximum automatic payment retry attempts before suspension.'],
-    ['billing.currency', 'USD', 'All Cloudbase pricing is in USD.'],
+    ['billing.currency', 'USD', 'All Database Orbit pricing is in USD.'],
     ['provisioning.jobTimeoutMinutes', 45, 'Maximum time a provisioning job may wait for provider confirmation.'],
     ['provisioning.maxAttempts', 5, 'Maximum attempts for transient provider failures.'],
     ['usage.defaultBudgetAlertThresholdPercent', 80, 'Default budget alert threshold.'],

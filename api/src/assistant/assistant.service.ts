@@ -45,7 +45,7 @@ export class AssistantService {
       create: {
         key: CUSTOM_TRAINING_SETTING_KEY,
         value: docs as never,
-        description: 'Custom admin-trained Q&A knowledge documents for the Cloudbase AI Assistant.',
+        description: 'Custom admin-trained Q&A knowledge documents for the Database Orbit AI Assistant.',
         updatedById,
       },
     });

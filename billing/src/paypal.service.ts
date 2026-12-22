@@ -499,9 +499,9 @@ export class PayPalBilling {
     cancelUrl: string;
     brandName?: string;
   }): Promise<{ id: string; url: string; status: string }> {
-    const parts = (params.customerName ?? 'CloudBase Customer').trim().split(/\s+/);
-    const givenName = parts[0] || 'CloudBase';
-    const surname = parts.slice(1).join(' ') || 'Customer';
+    const parts = (params.customerName ?? 'Database Orbit Customer').trim().split(/\s+/);
+    const givenName = parts[0] || 'Database';
+    const surname = parts.slice(1).join(' ') || 'Orbit';
 
     const created = await this.request<{
       id: string;
@@ -517,7 +517,7 @@ export class PayPalBilling {
           email_address: params.customerEmail,
         },
         application_context: {
-          brand_name: params.brandName ?? 'CloudBase',
+          brand_name: params.brandName ?? 'Database Orbit',
           locale: 'en-US',
           shipping_preference: 'NO_SHIPPING',
           user_action: 'SUBSCRIBE_NOW',
@@ -562,21 +562,21 @@ export class PayPalBilling {
     };
   }
 
-  async cancelSubscription(subscriptionId: string, reason = 'Canceled by customer from CloudBase Billing'): Promise<void> {
+  async cancelSubscription(subscriptionId: string, reason = 'Canceled by customer from Database Orbit Billing'): Promise<void> {
     await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`, {
       method: 'POST',
       body: { reason },
     });
   }
 
-  async suspendSubscription(subscriptionId: string, reason = 'Auto-renew paused by customer from CloudBase Payment Settings'): Promise<void> {
+  async suspendSubscription(subscriptionId: string, reason = 'Paused by customer from Database Orbit Payment Settings'): Promise<void> {
     await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/suspend`, {
       method: 'POST',
       body: { reason },
     });
   }
 
-  async activateSubscription(subscriptionId: string, reason = 'Resumed from CloudBase Billing'): Promise<void> {
+  async activateSubscription(subscriptionId: string, reason = 'Resumed from Database Orbit Billing'): Promise<void> {
     await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/activate`, {
       method: 'POST',
       body: { reason },
@@ -668,7 +668,7 @@ export class PayPalBilling {
       purchase_units: [
         {
           custom_id: customId,
-          description: 'CloudBase Card Verification & Auto-Debit Setup ($0.00 settled)',
+          description: 'Database Orbit Card Verification ($0.00 settled)',
           amount: {
             currency_code: 'USD',
             value: '1.00',
@@ -676,7 +676,7 @@ export class PayPalBilling {
         },
       ],
       application_context: {
-        brand_name: 'CloudBase',
+        brand_name: 'Database Orbit',
         shipping_preference: 'NO_SHIPPING',
       },
     };
@@ -907,7 +907,7 @@ export class PayPalBilling {
         },
       ],
       application_context: {
-        brand_name: 'CloudBase',
+        brand_name: 'Database Orbit',
         shipping_preference: 'NO_SHIPPING',
         user_action: 'PAY_NOW',
       },

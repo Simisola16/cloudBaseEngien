@@ -157,9 +157,9 @@ export class EmailService {
     status: string;
     invoicesUrl: string;
   }): { subject: string; html: string; text: string } {
-    const subject = `CloudBase Invoice #${params.invoiceNumber} — ${params.amountPaidFormatted} USD (${params.status})`;
+    const subject = `Database Orbit Invoice #${params.invoiceNumber} — ${params.amountPaidFormatted} USD (${params.status})`;
     const text = [
-      `CloudBase Invoice #${params.invoiceNumber}`,
+      `Database Orbit Invoice #${params.invoiceNumber}`,
       `Organization: ${params.organizationName}`,
       `Plan: ${params.planName}`,
       `Billing Period: ${params.periodLabel}`,
@@ -169,7 +169,7 @@ export class EmailService {
       '',
       `Your official PDF invoice is attached to this email. You can also view and download all invoices anytime at: ${params.invoicesUrl}`,
       '',
-      '— CloudBase Billing Team',
+      '— Database Orbit Billing Team',
     ].join('\n');
 
     const html = `<!doctype html>
@@ -185,7 +185,7 @@ export class EmailService {
               <table width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td>
-                    <div style="font-size:20px;font-weight:700;color:#FFFFFF;letter-spacing:-0.02em;">CloudBase</div>
+                    <div style="font-size:20px;font-weight:700;color:#FFFFFF;letter-spacing:-0.02em;">Database Orbit</div>
                     <div style="font-size:11px;color:#A8B3C5;margin-top:4px;letter-spacing:0.06em;text-transform:uppercase;">Managed Cloud Database Infrastructure</div>
                   </td>
                   <td align="right" style="vertical-align:top;">
@@ -199,7 +199,7 @@ export class EmailService {
             <td style="padding:32px;">
               <h1 style="margin:0 0 8px;font-size:20px;font-weight:600;color:#0F172A;">Invoice #${params.invoiceNumber}</h1>
               <p style="margin:0 0 24px;font-size:14px;line-height:1.6;color:#475569;">
-                Thank you for building on CloudBase. Your official PDF receipt for <strong>${params.organizationName}</strong> is attached to this email.
+                Thank you for building on Database Orbit. Your official PDF receipt for <strong>${params.organizationName}</strong> is attached to this email.
               </p>
               <table width="100%" cellspacing="0" cellpadding="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin-bottom:24px;">
                 <tr>
@@ -230,7 +230,7 @@ export class EmailService {
           </tr>
           <tr>
             <td style="padding:18px 32px;background:#F8FAFC;border-top:1px solid #E2E8F0;font-size:11px;color:#64748B;">
-              CloudBase Infrastructure · All charges are billed in USD. This is an automated billing notification.
+              Database Orbit Infrastructure · All charges are billed in USD. This is an automated billing notification.
             </td>
           </tr>
         </table>

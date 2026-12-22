@@ -1,5 +1,5 @@
 /**
- * Trained Cloudbase Infrastructure Assistant knowledge corpus & BM25/synonym
+ * Trained Database Orbit Infrastructure Assistant knowledge corpus & BM25/synonym
  * retrieval engine. Shared between backend/api (augmented with live DB pricing,
  * provider status, custom admin training docs & optional LLM) and frontend/web
  * (for immediate offline-safe fallback when the API server is not yet started).
@@ -29,9 +29,9 @@ export interface AssistantReply {
 
 export const ASSISTANT_STARTER_PROMPTS = [
   'Compare MongoDB Atlas vs Supabase vs Amazon RDS',
-  'Show Cloudbase USD pricing plans and quotas',
+  'Show Database Orbit USD pricing plans and quotas',
   'How do I provision a MongoDB cluster via REST API?',
-  'How do I connect my app to a Cloudbase database?',
+  'How do I connect my app to a Database Orbit database?',
   'How are backups, snapshots and PITR handled?',
   'How are provider credentials and API keys secured?',
 ];
@@ -40,13 +40,13 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
   {
     id: 'overview-control-plane',
     category: 'Architecture',
-    title: 'Cloudbase Control Plane vs External Data Plane',
-    keywords: ['cloudbase', 'what is', 'architecture', 'control plane', 'data plane', 'overview', 'how does it work', 'providers'],
+    title: 'Database Orbit Control Plane vs External Data Plane',
+    keywords: ['database orbit', 'orbit', 'cloudbase', 'what is', 'architecture', 'control plane', 'data plane', 'overview', 'how does it work', 'providers'],
     answer:
-      'Cloudbase is a unified multi-provider Database-as-a-Service (DBaaS) and Backend-as-a-Service (BaaS) platform. Cloudbase operates the **Control Plane** (identity, MFA, organizations, RBAC, USD subscriptions, Stripe billing ledger, idempotent BullMQ provisioning, hourly metering, support and audit logs), while your actual database instances and storage buckets run directly on the **External Data Plane** of configured providers: **MongoDB Atlas**, **Supabase**, **Amazon RDS** and **Cloudflare R2**.',
+      'Database Orbit is a unified multi-provider Database-as-a-Service (DBaaS) and Backend-as-a-Service (BaaS) platform. Database Orbit operates the **Control Plane** (identity, MFA, organizations, RBAC, USD subscriptions, Stripe billing ledger, idempotent BullMQ provisioning, hourly metering, support and audit logs), while your actual database instances and storage buckets run directly on the **External Data Plane** of configured providers: **MongoDB Atlas**, **Supabase**, **Amazon RDS** and **Cloudflare R2**.',
     sources: [
       { title: 'Docs: Introduction', href: '/docs/introduction' },
-      { title: 'About Cloudbase', href: '/about' },
+      { title: 'About Database Orbit', href: '/about' },
     ],
     followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How does the provisioning state machine work?'],
   },
@@ -65,41 +65,41 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
       { title: 'Product Catalogue', href: '/products' },
       { title: 'Provider Capability Matrix', href: '/resources' },
     ],
-    followUps: ['How do I provision a MongoDB cluster via REST API?', 'Show Cloudbase USD pricing plans and quotas'],
+    followUps: ['How do I provision a MongoDB cluster via REST API?', 'Show Database Orbit USD pricing plans and quotas'],
   },
   {
     id: 'mongodb-atlas',
     category: 'Providers',
-    title: 'Cloudbase MongoDB (MongoDB Atlas Integration)',
+    title: 'Database Orbit MongoDB (MongoDB Atlas Integration)',
     keywords: ['mongo', 'mongodb', 'atlas', 'cluster', 'replicaset', 'srv', 'cidr', 'm10', 'm20', 'm30', 'nosql', 'document'],
     answer:
-      'Cloudbase integrates with the official **MongoDB Atlas Administration API v2** using OAuth 2.0 Service Account authentication stored encrypted with AES-256-GCM. Each Cloudbase organization maps to an isolated Atlas Project (`/groups`).\n\nSupported operations include replica set provisioning, tier resizing, scoped database user creation and password rotation, CIDR network access rules, SRV connection retrieval, process metrics and on-demand cloud snapshots on dedicated tiers (`M10+`). Shared tiers reject manual snapshot calls honestly with `409 CAPABILITY_UNSUPPORTED`.',
+      'Database Orbit integrates with the official **MongoDB Atlas Administration API v2** using OAuth 2.0 Service Account authentication stored encrypted with AES-256-GCM. Each Database Orbit organization maps to an isolated Atlas Project (`/groups`).\n\nSupported operations include replica set provisioning, tier resizing, scoped database user creation and password rotation, CIDR network access rules, SRV connection retrieval, process metrics and on-demand cloud snapshots on dedicated tiers (`M10+`). Shared tiers reject manual snapshot calls honestly with `409 CAPABILITY_UNSUPPORTED`.',
     codeSnippet: {
       label: 'Provision MongoDB Atlas Cluster (cURL)',
       language: 'bash',
-      code: `curl -X POST https://api.cloudbase.example/v1/databases \\
+      code: `curl -X POST https://api.databaseorbit.example/v1/databases \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: $CLOUDBASE_API_KEY" \\
   -H "Idempotency-Key: deploy-orders-01" \\
   -d '{"provider":"mongodb-atlas","engine":"MONGODB","name":"orders-prod","region":"us-east","plan":"growth"}'`,
     },
     sources: [
-      { title: 'Cloudbase MongoDB Product', href: '/products/mongodb' },
+      { title: 'Database Orbit MongoDB Product', href: '/products/mongodb' },
       { title: 'Docs: MongoDB Integration', href: '/docs/mongodb-integration' },
     ],
-    followUps: ['How do I connect my app to a Cloudbase database?', 'How are backups, snapshots and PITR handled?'],
+    followUps: ['How do I connect my app to a Database Orbit database?', 'How are backups, snapshots and PITR handled?'],
   },
   {
     id: 'supabase-postgres',
     category: 'Providers',
-    title: 'Cloudbase PostgreSQL & Backend (Supabase Integration)',
+    title: 'Database Orbit PostgreSQL & Backend (Supabase Integration)',
     keywords: ['supabase', 'postgres', 'postgresql', 'backend', 'realtime', 'pooler', 'anon', 'service_role', 'project'],
     answer:
-      'Cloudbase provisions **Supabase** resources through the official **Supabase Management API v1** (`/v1/projects`). Cloudbase explicitly models Supabase as a **platform-managed project** (PostgreSQL + Pooler + Auth + Realtime + Storage + REST API) rather than a bare database instance.\n\n`GET /v1/databases/:id/connection` returns the direct PostgreSQL URI (without password), pooler host, REST API URL and public `anon` key. Privileged `service_role` keys require `databases:write` and `?includePrivileged=true`.',
+      'Database Orbit provisions **Supabase** resources through the official **Supabase Management API v1** (`/v1/projects`). Database Orbit explicitly models Supabase as a **platform-managed project** (PostgreSQL + Pooler + Auth + Realtime + Storage + REST API) rather than a bare database instance.\n\n`GET /v1/databases/:id/connection` returns the direct PostgreSQL URI (without password), pooler host, REST API URL and public `anon` key. Privileged `service_role` keys require `databases:write` and `?includePrivileged=true`.',
     codeSnippet: {
       label: 'Provision Supabase PostgreSQL Project',
       language: 'typescript',
-      code: `const res = await fetch("https://api.cloudbase.example/v1/databases", {
+      code: `const res = await fetch("https://api.databaseorbit.example/v1/databases", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -116,10 +116,10 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
 });`,
     },
     sources: [
-      { title: 'Cloudbase PostgreSQL', href: '/products/postgresql' },
+      { title: 'Database Orbit PostgreSQL', href: '/products/postgresql' },
       { title: 'Docs: PostgreSQL Integration', href: '/docs/postgresql-integration' },
     ],
-    followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How do I connect my app to a Cloudbase database?'],
+    followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How do I connect my app to a Database Orbit database?'],
   },
   {
     id: 'aws-rds',
@@ -129,7 +129,7 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     answer:
       'The **Amazon RDS** adapter uses official AWS SDK v3 (`@aws-sdk/client-rds` and `@aws-sdk/client-cloudwatch`). It supports both **PostgreSQL** and **MySQL**, authenticates via IAM role chain or restricted static credentials, encrypts storage at rest by default, keeps instances private inside configured VPC security groups, supports manual DB snapshots and Point-in-Time Recovery (PITR), and automatically takes a final snapshot when deleting an instance.',
     sources: [
-      { title: 'Cloudbase Database', href: '/products/database' },
+      { title: 'Database Orbit Managed Databases', href: '/products/database' },
       { title: 'Provider Capability Matrix', href: '/resources' },
     ],
     followUps: ['How are backups, snapshots and PITR handled?', 'How are provider credentials and API keys secured?'],
@@ -137,14 +137,14 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
   {
     id: 'cloudflare-r2',
     category: 'Storage',
-    title: 'Cloudbase Object Storage (Cloudflare R2)',
+    title: 'Database Orbit Object Storage (Cloudflare R2)',
     keywords: ['storage', 'r2', 'cloudflare', 'bucket', 'buckets', 's3', 'upload', 'download', 'presigned', 'files', 'object'],
     answer:
-      'Cloudbase Object Storage is backed by **Cloudflare R2** using the S3-compatible AWS SDK v3 and presigner. Every bucket is prefixed with your organization ID for strict tenant isolation.\n\nClients never receive raw R2 credentials—instead, request time-limited **presigned PUT upload** or **GET download URLs** (capped at 1 hour) via `POST /v1/storage/buckets/:id/upload-url` and `POST /v1/storage/buckets/:id/download-url`.',
+      'Database Orbit Object Storage is backed by **Cloudflare R2** using the S3-compatible AWS SDK v3 and presigner. Every bucket is prefixed with your organization ID for strict tenant isolation.\n\nClients never receive raw R2 credentials—instead, request time-limited **presigned PUT upload** or **GET download URLs** (capped at 1 hour) via `POST /v1/storage/buckets/:id/upload-url` and `POST /v1/storage/buckets/:id/download-url`.',
     codeSnippet: {
       label: 'Generate Presigned Upload URL',
       language: 'javascript',
-      code: `const res = await fetch("https://api.cloudbase.example/v1/storage/buckets/BUCKET_ID/upload-url", {
+      code: `const res = await fetch("https://api.databaseorbit.example/v1/storage/buckets/BUCKET_ID/upload-url", {
   method: "POST",
   headers: { "Content-Type": "application/json", "X-API-Key": process.env.CLOUDBASE_API_KEY },
   body: JSON.stringify({ key: "uploads/invoice.pdf", contentType: "application/pdf" }),
@@ -152,18 +152,18 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
 const { data } = await res.json(); // PUT file directly to data.url`,
     },
     sources: [
-      { title: 'Cloudbase Storage', href: '/products/storage' },
+      { title: 'Database Orbit Storage', href: '/products/storage' },
       { title: 'Docs: Storage Integration', href: '/docs/storage-integration' },
     ],
-    followUps: ['Show Cloudbase USD pricing plans and quotas', 'How do I generate scoped API keys?'],
+    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How do I generate scoped API keys?'],
   },
   {
     id: 'pricing-usd',
     category: 'Pricing & Billing',
-    title: 'Cloudbase USD Pricing Plans & Entitlements',
+    title: 'Database Orbit USD Pricing Plans & Entitlements',
     keywords: ['price', 'pricing', 'cost', 'plan', 'plans', 'starter', 'growth', 'professional', 'business', 'enterprise', 'usd', 'monthly', 'annual', 'discount', 'overage', 'how much'],
     answer:
-      'All Cloudbase retail plans are priced in **USD** and are editable live by administrators:\n\n' +
+      'All Database Orbit retail plans are priced in **USD** and are editable live by administrators:\n\n' +
       '- **Starter — $29/mo**: 1 database instance, 10 GB storage, 100 GB transfer, daily backups where supported, basic monitoring.\n' +
       '- **Growth — $99/mo**: Up to 3 instances, 50 GB storage, 500 GB transfer, automated backups, advanced monitoring, team collaboration.\n' +
       '- **Professional — $249/mo**: Up to 10 instances, 200 GB storage, 2 TB transfer, high availability options, advanced analytics.\n' +
@@ -181,12 +181,12 @@ const { data } = await res.json(); // PUT file directly to data.url`,
     title: 'USD Billing, Embedded Card Checkout & PDF Invoices',
     keywords: ['billing', 'payment', 'payments', 'card', 'credit', 'debit', 'checkout', 'invoice', 'invoices', 'pdf', 'receipt', 'email', 'webhook', 'webhooks', 'refund', 'cancel', 'ledger', 'subscription', 'usd'],
     answer:
-      'Cloudbase bills all plans in **USD** using an embedded PCI-DSS compliant card form directly inside `/dashboard/billing`. Cloudbase never sees or stores raw card numbers.\n\nEvery charge is verified server-side, recorded in an immutable internal **Billing Ledger**, and immediately generates a downloadable **PDF invoice** accessible from `/dashboard/invoices` and emailed automatically to your organization billing email.',
+      'Database Orbit bills all plans in **USD** using an embedded PCI-DSS compliant card form directly inside `/dashboard/billing`. Database Orbit never sees or stores raw card numbers.\n\nEvery charge is verified server-side, recorded in an immutable internal **Billing Ledger**, and immediately generates a downloadable **PDF invoice** accessible from `/dashboard/invoices` and emailed automatically to your organization billing email.',
     sources: [
       { title: 'Docs: Webhooks', href: '/docs/webhooks' },
       { title: 'Billing Console', href: '/dashboard/billing' },
     ],
-    followUps: ['Show Cloudbase USD pricing plans and quotas', 'How does usage metering avoid double charging?'],
+    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does usage metering avoid double charging?'],
   },
   {
     id: 'usage-metering',
@@ -194,17 +194,17 @@ const { data } = await res.json(); // PUT file directly to data.url`,
     title: 'Usage Metering, Budgets & Reconciliation',
     keywords: ['usage', 'meter', 'metering', 'budget', 'alert', 'estimated', 'finalized', 'double charge', 'reconcile', 'margin'],
     answer:
-      'Cloudbase’s metering worker runs hourly with deterministic idempotency keys (`meter:<org>:<resource>:<type>:<hour>`) so retries never double-charge.\n\nEstimated mid-period usage is always displayed separately from finalized invoice charges. Organizations can configure a monthly USD budget and alert threshold (e.g., 80%) in `/dashboard/usage` or via `PUT /v1/usage/budget`.',
+      'Database Orbit’s metering worker runs hourly with deterministic idempotency keys (`meter:<org>:<resource>:<type>:<hour>`) so retries never double-charge.\n\nEstimated mid-period usage is always displayed separately from finalized invoice charges. Organizations can configure a monthly USD budget and alert threshold (e.g., 80%) in `/dashboard/usage` or via `PUT /v1/usage/budget`.',
     sources: [
       { title: 'Docs: Usage & Billing', href: '/docs/usage-and-billing' },
       { title: 'Usage Dashboard', href: '/dashboard/usage' },
     ],
-    followUps: ['Show Cloudbase USD pricing plans and quotas', 'How does Stripe billing and webhook verification work?'],
+    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does Stripe billing and webhook verification work?'],
   },
   {
     id: 'connect-database',
     category: 'Operations',
-    title: 'Connecting Your Application to a Cloudbase Database',
+    title: 'Connecting Your Application to a Database Orbit Managed Databases',
     keywords: ['connect', 'connection', 'uri', 'string', 'driver', 'node', 'python', 'mongosh', 'psql', 'compass', 'password', 'user', 'rotate', 'credentials'],
     answer:
       'To connect securely (following the guided 3-step Connect workflow in `/dashboard/databases`):\n\n' +
@@ -214,8 +214,8 @@ const { data } = await res.json(); // PUT file directly to data.url`,
     codeSnippet: {
       label: 'Connect with Node.js (MongoDB / Postgres)',
       language: 'javascript',
-      code: `// Fetch connection metadata via Cloudbase API
-const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/connection", {
+      code: `// Fetch connection metadata via Database Orbit API
+const { data } = await fetch("https://api.databaseorbit.example/v1/databases/DB_ID/connection", {
   headers: { "X-API-Key": process.env.CLOUDBASE_API_KEY }
 }).then(r => r.json());
 // Combine data.host / data.uri with your secret-managed DB password`,
@@ -236,7 +236,7 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
       '1. `POST /v1/databases` validates account status, active subscription, plan instance limits, provider readiness and region.\n' +
       '2. Creates a `DeploymentJob` keyed by `(organizationId, Idempotency-Key)` and returns `202 Accepted` with status `QUEUED`.\n' +
       '3. The BullMQ worker (`backend/worker`) locks the job, calls the external provider adapter, and **polls the provider until readiness is confirmed** before marking the deployment `ACTIVE`.\n' +
-      '4. A reconciliation worker periodically compares Cloudbase records against live external providers to catch drift.',
+      '4. A reconciliation worker periodically compares Database Orbit records against live external providers to catch drift.',
     sources: [
       { title: 'Docs: Database Provisioning', href: '/docs/database-provisioning' },
       { title: 'Monitoring Console', href: '/dashboard/monitoring' },
@@ -249,10 +249,10 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
     title: 'Backups, Snapshots, Restores & PITR Responsibility',
     keywords: ['backup', 'backups', 'restore', 'recovery', 'pitr', 'point in time', 'snapshot', 'retention', 'disaster'],
     answer:
-      'Cloudbase coordinates backup triggers, retention policies and `BackupRestore` audit history, while physical snapshot storage and restoration execute on the external provider:\n\n' +
+      'Database Orbit coordinates backup triggers, retention policies and `BackupRestore` audit history, while physical snapshot storage and restoration execute on the external provider:\n\n' +
       '- **MongoDB Atlas**: On-demand cloud snapshots & restores supported on dedicated tiers (`M10+`).\n' +
       '- **Amazon RDS**: Manual DB snapshots, automated backups, Point-in-Time Recovery (PITR), restore-to-new-instance and final snapshot on delete.\n' +
-      '- **Supabase**: Backups are provider-managed; Cloudbase surfaces backup listings honestly without faking unsupported triggers.\n\nCloudbase never marks a backup `COMPLETED` until the provider confirms completion, and restores require typing the deployment name (`confirmName`).',
+      '- **Supabase**: Backups are provider-managed; Database Orbit surfaces backup listings honestly without faking unsupported triggers.\n\nDatabase Orbit never marks a backup `COMPLETED` until the provider confirms completion, and restores require typing the deployment name (`confirmName`).',
     sources: [
       { title: 'Backups Console', href: '/dashboard/backups' },
       { title: 'Developer Resources', href: '/resources' },
@@ -265,7 +265,7 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
     title: 'Security, AES-256-GCM Encryption, MFA, RBAC & Scoped API Keys',
     keywords: ['security', 'secure', 'encryption', 'aes', 'mfa', 'totp', 'rbac', 'role', 'roles', 'permission', 'permissions', 'api key', 'api keys', 'secret', 'secrets', 'tenant', 'isolation'],
     answer:
-      'Cloudbase enforces defense-in-depth across every request:\n\n' +
+      'Database Orbit enforces defense-in-depth across every request:\n\n' +
       '- **Secret Encryption**: Provider credentials, MFA secrets and initial DB passwords are encrypted at rest with **AES-256-GCM** (`SecretCipher`) using unique 12-byte IVs and authenticated tags.\n' +
       '- **8-Role RBAC & Tenant Isolation**: `CUSTOMER`, `ORGANIZATION_OWNER`, `ORGANIZATION_ADMIN`, `DEVELOPER`, `BILLING_MANAGER`, `SUPPORT_AGENT`, `PLATFORM_ADMIN` and `SUPER_ADMIN`. Writing provider credentials requires `SUPER_ADMIN`.\n' +
       '- **TOTP MFA & Rotating Sessions**: `otplib` QR setup + 8 single-use recovery codes + rotating SHA-256 refresh tokens.\n' +
@@ -310,7 +310,7 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
       { title: 'Admin Console', href: '/admin' },
       { title: 'AI Assistant Training', href: '/admin/assistant' },
     ],
-    followUps: ['How are provider credentials and API keys secured?', 'How do I deploy Cloudbase with Docker?'],
+    followUps: ['How are provider credentials and API keys secured?', 'How do I deploy Database Orbit with Docker?'],
   },
   {
     id: 'deployment-folder-structure',
@@ -318,7 +318,7 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
     title: 'Repository Structure (`frontend/` & `backend/`) & Docker Deployment',
     keywords: ['docker', 'deploy', 'deployment', 'folder', 'structure', 'frontend', 'backend', 'run', 'local', 'migrate', 'seed', 'env'],
     answer:
-      'Cloudbase is cleanly organized into:\n\n' +
+      'Database Orbit is cleanly organized into:\n\n' +
       '- **`frontend/`**: `frontend/web` (Next.js 15 App Router) and `frontend/ui` (shared design system).\n' +
       '- **`backend/`**: `backend/api` (NestJS 11 REST API + Trained AI Assistant), `backend/worker` (BullMQ workers), `backend/database` (Prisma 6 + SQL migrations), `backend/providers`, `backend/billing`, `backend/auth`, `backend/security` and `backend/config`.\n' +
       '- **`packages/shared/`**: Cross-stack types, enums and formatters.\n\nRun locally with `npm run db:migrate:deploy`, `npm run db:seed`, and start `api`, `worker`, and `web`—or run `docker compose up --build`.',
@@ -326,7 +326,7 @@ const { data } = await fetch("https://api.cloudbase.example/v1/databases/DB_ID/c
       { title: 'Docs: Getting Started', href: '/docs/getting-started' },
       { title: 'System Status', href: '/status' },
     ],
-    followUps: ['Show Cloudbase USD pricing plans and quotas', 'How do I provision a MongoDB cluster via REST API?'],
+    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How do I provision a MongoDB cluster via REST API?'],
   },
 ];
 
@@ -371,7 +371,7 @@ export function queryTrainedKnowledge(
   if (!normalizedQuery || /^(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(normalizedQuery)) {
     return {
       reply:
-        'Hello! I am the **Cloudbase Infrastructure Assistant**, trained on Cloudbase’s multi-provider architecture, MongoDB Atlas, Supabase, Amazon RDS, Cloudflare R2, USD pricing, REST API, RBAC security and deployment workflows.\n\nAsk me anything about provisioning, connecting your application, pricing, or troubleshooting.',
+        'Hello! I am the **Database Orbit Infrastructure Assistant**, trained on Database Orbit’s multi-provider architecture, MongoDB Atlas, Supabase, Amazon RDS, Cloudflare R2, USD pricing, REST API, RBAC security and deployment workflows.\n\nAsk me anything about provisioning, connecting your application, pricing, or troubleshooting.',
       confidence: 1,
       mode: 'trained-local',
       sources: [
@@ -410,7 +410,7 @@ export function queryTrainedKnowledge(
   if (scored.length === 0 || scored[0].score < 2.2) {
     return {
       reply:
-        'I did not find an exact match in my current Cloudbase training corpus for that question. You can explore our full documentation, check USD pricing, or administrators can train me on custom runbooks in `/admin/assistant`.',
+        'I did not find an exact match in my current Database Orbit training corpus for that question. You can explore our full documentation, check USD pricing, or administrators can train me on custom runbooks in `/admin/assistant`.',
       confidence: 0.2,
       mode: 'trained-local',
       sources: [

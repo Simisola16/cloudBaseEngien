@@ -57,7 +57,7 @@ async function bootstrap() {
   );
 
   const swaggerConfig = new DocumentBuilder()
-    .setTitle('Cloudbase Control Plane API')
+    .setTitle('Database Orbit Control Plane API')
     .setDescription('Unified multi-provider DBaaS and BaaS platform REST API.')
     .setVersion('1.0.0')
     .addBearerAuth()

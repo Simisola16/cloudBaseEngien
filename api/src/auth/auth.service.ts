@@ -349,7 +349,7 @@ export class AuthService {
   async setupMfa(userId: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
     if (!user) throw new AppError('NOT_FOUND', 'User not found.', HttpStatus.NOT_FOUND);
-    const setup = await generateMfaSetup(user.email, 'Cloudbase');
+    const setup = await generateMfaSetup(user.email, 'Database Orbit');
     const encrypted = this.appConfig.cipher.encryptSecret(setup.secret);
     await this.prisma.user.update({
       where: { id: userId },

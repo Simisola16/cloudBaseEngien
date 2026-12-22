@@ -62,7 +62,7 @@ const envSchema = z.object({
   STORAGE_BUCKET: optionalString,
 
   EMAIL_PROVIDER_API_KEY: optionalString,
-  EMAIL_FROM: z.preprocess(empty, z.string().default('CloudBase Billing <billing@cloudbase.io>')),
+  EMAIL_FROM: z.preprocess(empty, z.string().default('Database Orbit Billing <billing@databaseorbit.io>')),
   SMTP_HOST: optionalString,
   SMTP_PORT: z.preprocess(empty, z.coerce.number().int().positive().default(587)),
   SMTP_USER: optionalString,
