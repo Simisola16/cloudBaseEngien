@@ -188,8 +188,8 @@ const PLAN_SEEDS: PlanSeed[] = [
   },
   {
     code: 'daily-test',
-    name: 'Daily Auto-Pay',
-    description: 'Short-cycle $1/day automatic recurring plan for live billing & renewal verification.',
+    name: 'Daily',
+    description: 'Flexible $1/day cloud database plan billed in USD.',
     monthlyPriceCents: 3000,
     dailyPriceCents: 100,
     isCustomPricing: false,
@@ -200,12 +200,11 @@ const PLAN_SEEDS: PlanSeed[] = [
       includedStorageGb: 5,
       includedTransferGb: 50,
       features: [
-        '$1.00 USD billed automatically every 24 hours',
         '1 database instance',
         '5 GB included storage',
         '50 GB included transfer',
-        'Automatic daily PDF invoice & email receipt',
-        'Cancel or pause auto-renew anytime',
+        'Instant PDF invoice & email receipt',
+        'Cancel or switch plans anytime',
       ],
       backups: 'DAILY_WHERE_SUPPORTED',
       monitoring: 'BASIC',
@@ -221,8 +220,8 @@ const PLAN_SEEDS: PlanSeed[] = [
   },
   {
     code: 'weekly-test',
-    name: 'Weekly Auto-Pay',
-    description: 'Short-cycle $2/week automatic recurring plan for live billing & renewal verification.',
+    name: 'Weekly',
+    description: 'Flexible $2/week cloud database plan billed in USD.',
     monthlyPriceCents: 800,
     weeklyPriceCents: 200,
     isCustomPricing: false,
@@ -233,12 +232,11 @@ const PLAN_SEEDS: PlanSeed[] = [
       includedStorageGb: 10,
       includedTransferGb: 100,
       features: [
-        '$2.00 USD billed automatically every 7 days',
         '1 database instance',
         '10 GB included storage',
         '100 GB included transfer',
-        'Automatic weekly PDF invoice & email receipt',
-        'Cancel or pause auto-renew anytime',
+        'Instant PDF invoice & email receipt',
+        'Cancel or switch plans anytime',
       ],
       backups: 'DAILY_WHERE_SUPPORTED',
       monitoring: 'BASIC',
@@ -269,11 +267,20 @@ async function seedPlans(): Promise<void> {
       overageRates: plan.overageRates as never,
       providerMappings: plan.providerMappings as never,
     };
-    // Existing plans keep admin-edited pricing: only create when missing.
+    // Existing plans keep admin-edited pricing: only create when missing (or refresh legacy Auto-Pay copy).
     const existing = await prisma.subscriptionPlan.findUnique({ where: { code: plan.code } });
     if (!existing) {
       await prisma.subscriptionPlan.create({
         data: { code: plan.code, annualDiscountPercent: plan.isCustomPricing || plan.dailyPriceCents || plan.weeklyPriceCents ? 0 : 17, ...data },
+      });
+    } else if (/auto-?pay/i.test(existing.name)) {
+      await prisma.subscriptionPlan.update({
+        where: { id: existing.id },
+        data: {
+          name: plan.name,
+          description: plan.description,
+          entitlements: plan.entitlements as never,
+        },
       });
     }
   }
