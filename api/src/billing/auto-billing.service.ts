@@ -14,7 +14,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { BillingService } from './billing.service';
 import { logger } from '../telemetry';
 
-const RENEWAL_CHECK_INTERVAL_MS = 5 * 60 * 1000;
+const RENEWAL_CHECK_INTERVAL_MS = 2 * 60 * 1000;
 
 /**
  * Automated Recurring Billing & Reconciliation Engine.
@@ -198,6 +198,9 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
             customId,
             idempotencyKey: cycleIdempotencyKey,
             isSubsequentRenewal: true,
+            previousNetworkTransaction: pm.networkTxId
+              ? { id: pm.networkTxId, network: pm.networkTxNetwork, date: pm.networkTxDate }
+              : undefined,
           });
 
           if (charged.status !== 'COMPLETED') {

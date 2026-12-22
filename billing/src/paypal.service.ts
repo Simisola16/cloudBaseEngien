@@ -56,6 +56,9 @@ export type PayPalBillingInterval = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
 export interface VerifiedCardMetadata {
   vaultTokenId: string | null;
   providerCustomerId: string | null;
+  networkTxId: string | null;
+  networkTxNetwork: string | null;
+  networkTxDate: string | null;
   cardholderName: string | null;
   brand: string;
   last4: string;
@@ -612,6 +615,9 @@ export class PayPalBilling {
     return {
       vaultTokenId: String(res.id),
       providerCustomerId: typeof res.customer?.id === 'string' ? res.customer.id : null,
+      networkTxId: null,
+      networkTxNetwork: null,
+      networkTxDate: null,
       cardholderName: typeof card.name === 'string' ? card.name : null,
       brand: String(card.brand ?? 'CARD').toUpperCase(),
       last4: String(card.last_digits).slice(-4),
@@ -629,31 +635,66 @@ export class PayPalBilling {
   }
 
   /**
-   * Creates a $1.00 AUTHORIZE order for PCI-compliant card verification.
-   * The authorization is immediately voided upon verification so $0.00 is ever settled.
+   * Creates a $1.00 AUTHORIZE order with inline card vaulting (store_in_vault: ON_SUCCESS)
+   * and CIT recurring stored_credential so the card is bank-verified AND vaulted for automatic
+   * future off-session debits. The $1.00 hold is immediately voided so $0.00 is ever settled.
    */
   async createCardVerificationOrder(customId: string, requestId: string): Promise<{ id: string; status: string }> {
-    const created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
-      method: 'POST',
-      headers: { 'PayPal-Request-Id': requestId },
-      body: {
-        intent: 'AUTHORIZE',
-        purchase_units: [
-          {
-            custom_id: customId,
-            description: 'CloudBase Card Verification (immediately voided — $0.00 settled)',
-            amount: {
-              currency_code: 'USD',
-              value: '1.00',
+    const baseBody = {
+      intent: 'AUTHORIZE',
+      purchase_units: [
+        {
+          custom_id: customId,
+          description: 'CloudBase Card Verification & Auto-Debit Setup ($0.00 settled)',
+          amount: {
+            currency_code: 'USD',
+            value: '1.00',
+          },
+        },
+      ],
+      application_context: {
+        brand_name: 'CloudBase',
+        shipping_preference: 'NO_SHIPPING',
+      },
+    };
+
+    const withVaultBody = {
+      ...baseBody,
+      payment_source: {
+        card: {
+          stored_credential: {
+            payment_initiator: 'CUSTOMER',
+            payment_type: 'RECURRING',
+            usage: 'FIRST',
+          },
+          attributes: {
+            vault: {
+              store_in_vault: 'ON_SUCCESS',
             },
           },
-        ],
-        application_context: {
-          brand_name: 'CloudBase',
-          shipping_preference: 'NO_SHIPPING',
         },
       },
-    });
+    };
+
+    let created: { id?: string; status?: string };
+    try {
+      created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+        method: 'POST',
+        headers: { 'PayPal-Request-Id': requestId },
+        body: withVaultBody,
+      });
+    } catch (err) {
+      // Graceful fallback only if vault attributes are rejected by an upstream policy
+      if (err instanceof PayPalBillingError && (err.statusCode === 400 || err.statusCode === 403 || err.statusCode === 422)) {
+        created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+          method: 'POST',
+          headers: { 'PayPal-Request-Id': `${requestId}-fb` },
+          body: baseBody,
+        });
+      } else {
+        throw err;
+      }
+    }
     if (!created.id) {
       throw new PayPalBillingError('PAYPAL_ERROR', 'Could not initialize card verification session.');
     }
@@ -661,8 +702,8 @@ export class PayPalBilling {
   }
 
   /**
-   * Authorizes a $1.00 verification order via bank rails, extracts masked card metadata + optional vault token,
-   * and IMMEDIATELY voids the authorization so $0.00 is settled on the customer's card.
+   * Authorizes a $1.00 verification order via bank rails, extracts masked card metadata + permanent vault token
+   * + Visa/Mastercard network_transaction_reference, and IMMEDIATELY voids the $1.00 hold ($0.00 settled).
    */
   async authorizeAndVoidCardOrder(orderId: string): Promise<VerifiedCardMetadata> {
     const res = await this.request<Record<string, any>>(
@@ -694,10 +735,14 @@ export class PayPalBilling {
     const exp = parseCardExpiry(card.expiry);
     const vaultId = typeof card.attributes?.vault?.id === 'string' ? card.attributes.vault.id : null;
     const customerId = typeof card.attributes?.vault?.customer?.id === 'string' ? card.attributes.vault.customer.id : null;
+    const netRef = authorization?.network_transaction_reference ?? {};
 
     return {
       vaultTokenId: vaultId,
       providerCustomerId: customerId,
+      networkTxId: typeof netRef.id === 'string' ? netRef.id : null,
+      networkTxNetwork: typeof netRef.network === 'string' ? netRef.network : null,
+      networkTxDate: typeof netRef.date === 'string' ? netRef.date : null,
       cardholderName: typeof card.name === 'string' ? card.name : null,
       brand: String(card.brand ?? 'CARD').toUpperCase(),
       last4: String(card.last_digits ?? '0000').slice(-4),
@@ -709,7 +754,8 @@ export class PayPalBilling {
   }
 
   /**
-   * Executes an off-session merchant-initiated recurring USD charge against a vaulted Payment Method Token.
+   * Executes an off-session merchant-initiated (MIT) automatic recurring USD card debit
+   * using the saved PayPal vault_id and initial Visa/Mastercard network_transaction_reference.
    * Uses PayPal-Request-Id idempotency so retries never double-charge a billing cycle.
    */
   async chargeVaultedPaymentToken(params: {
@@ -719,6 +765,7 @@ export class PayPalBilling {
     customId: string;
     idempotencyKey: string;
     isSubsequentRenewal?: boolean;
+    previousNetworkTransaction?: { id?: string | null; network?: string | null; date?: string | null };
   }): Promise<{
     orderId: string;
     captureId: string;
@@ -730,7 +777,32 @@ export class PayPalBilling {
     paidAt: Date;
   }> {
     const value = (params.amountCents / 100).toFixed(2);
-    const res = await this.request<Record<string, any>>('/v2/checkout/orders', {
+    const prevNet =
+      params.isSubsequentRenewal && params.previousNetworkTransaction?.id && params.previousNetworkTransaction?.network
+        ? {
+            id: params.previousNetworkTransaction.id,
+            network: params.previousNetworkTransaction.network,
+            ...(params.previousNetworkTransaction.date ? { date: params.previousNetworkTransaction.date } : {}),
+          }
+        : undefined;
+
+    const cardSource: Record<string, unknown> = {
+      vault_id: params.vaultTokenId,
+      stored_credential: params.isSubsequentRenewal
+        ? {
+            payment_initiator: 'MERCHANT',
+            payment_type: 'RECURRING',
+            usage: 'SUBSEQUENT',
+            ...(prevNet ? { previous_network_transaction_reference: prevNet } : {}),
+          }
+        : {
+            payment_initiator: 'CUSTOMER',
+            payment_type: 'RECURRING',
+            usage: 'SUBSEQUENT',
+          },
+    };
+
+    let res = await this.request<Record<string, any>>('/v2/checkout/orders', {
       method: 'POST',
       headers: { 'PayPal-Request-Id': params.idempotencyKey },
       body: {
@@ -746,24 +818,19 @@ export class PayPalBilling {
           },
         ],
         payment_source: {
-          token: {
-            id: params.vaultTokenId,
-            type: 'PAYMENT_METHOD_TOKEN',
-          },
-          ...(params.isSubsequentRenewal
-            ? {
-                card: {
-                  stored_credential: {
-                    payment_initiator: 'MERCHANT',
-                    payment_type: 'RECURRING',
-                    usage: 'SUBSEQUENT',
-                  },
-                },
-              }
-            : {}),
+          card: cardSource,
         },
       },
     });
+
+    // If PayPal returned APPROVED without immediate capture, capture immediately
+    if (String(res.status ?? '').toUpperCase() === 'APPROVED' && res.id) {
+      res = await this.request<Record<string, any>>(
+        `/v2/checkout/orders/${encodeURIComponent(String(res.id))}/capture`,
+        { method: 'POST', body: {} },
+      );
+    }
+
     const unit = Array.isArray(res.purchase_units) ? res.purchase_units[0] : null;
     const capture = Array.isArray(unit?.payments?.captures) ? unit.payments.captures[0] : null;
     const status = String(capture?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
@@ -782,35 +849,84 @@ export class PayPalBilling {
   }
 
   /**
-   * Creates a PayPal Orders v2 USD checkout order for the embedded PCI-compliant Card Fields & PayPal Buttons UI.
+   * Creates a PayPal Orders v2 USD checkout order for the embedded PCI-compliant Card Fields UI.
+   * Requests inline card vaulting (store_in_vault: ON_SUCCESS) + CIT recurring stored_credential
+   * so one card entry automatically enables hands-free recurring daily/weekly/monthly debits.
    */
   async createOrder(params: {
     amountCents: number;
     description: string;
     customId: string;
+    vaultForRecurring?: boolean;
+    requestId?: string;
   }): Promise<{ id: string; status: string }> {
     const value = (params.amountCents / 100).toFixed(2);
-    const created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
-      method: 'POST',
-      body: {
-        intent: 'CAPTURE',
-        purchase_units: [
-          {
-            custom_id: params.customId,
-            description: params.description.slice(0, 127),
-            amount: {
-              currency_code: 'USD',
-              value,
+    const reqId = params.requestId || `cb-ord-${params.customId.replace(/[^A-Za-z0-9_-]/g, '').slice(-48)}-${Date.now().toString(36)}`;
+    const baseBody = {
+      intent: 'CAPTURE',
+      purchase_units: [
+        {
+          custom_id: params.customId,
+          description: params.description.slice(0, 127),
+          amount: {
+            currency_code: 'USD',
+            value,
+          },
+        },
+      ],
+      application_context: {
+        brand_name: 'CloudBase',
+        shipping_preference: 'NO_SHIPPING',
+        user_action: 'PAY_NOW',
+      },
+    };
+
+    const shouldVault = params.vaultForRecurring !== false;
+    const vaultBody = {
+      ...baseBody,
+      payment_source: {
+        card: {
+          stored_credential: {
+            payment_initiator: 'CUSTOMER',
+            payment_type: 'RECURRING',
+            usage: 'FIRST',
+          },
+          attributes: {
+            vault: {
+              store_in_vault: 'ON_SUCCESS',
             },
           },
-        ],
-        application_context: {
-          brand_name: 'CloudBase',
-          shipping_preference: 'NO_SHIPPING',
-          user_action: 'PAY_NOW',
         },
       },
-    });
+    };
+
+    let created: { id?: string; status?: string };
+    if (shouldVault) {
+      try {
+        created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+          method: 'POST',
+          headers: { 'PayPal-Request-Id': reqId },
+          body: vaultBody,
+        });
+      } catch (err) {
+        if (err instanceof PayPalBillingError && (err.statusCode === 400 || err.statusCode === 403 || err.statusCode === 422)) {
+          created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+            method: 'POST',
+            headers: { 'PayPal-Request-Id': `${reqId}-fb` },
+            body: baseBody,
+          });
+        } else {
+          throw err;
+        }
+      }
+    } else {
+      created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+        method: 'POST',
+        headers: { 'PayPal-Request-Id': reqId },
+        body: baseBody,
+      });
+    }
+
     if (!created.id) {
       throw new PayPalBillingError('PAYPAL_ERROR', 'PayPal did not return an order ID.');
     }
@@ -818,7 +934,8 @@ export class PayPalBilling {
   }
 
   /**
-   * Captures an approved PayPal Orders v2 order server-side and returns verified USD capture metadata.
+   * Captures an approved PayPal Orders v2 order server-side and returns verified USD capture metadata,
+   * vaulted card token ID (for automatic recurring debits), and Visa/Mastercard network_transaction_reference.
    */
   async captureOrder(orderId: string): Promise<{
     orderId: string;
@@ -835,6 +952,9 @@ export class PayPalBilling {
     cardExpiryYear: number | null;
     vaultTokenId: string | null;
     providerCustomerId: string | null;
+    networkTxId: string | null;
+    networkTxNetwork: string | null;
+    networkTxDate: string | null;
     paidAt: Date;
   }> {
     const res = await this.request<Record<string, any>>(
@@ -849,6 +969,7 @@ export class PayPalBilling {
     const exp = parseCardExpiry(card?.expiry);
     const vaultId = typeof card?.attributes?.vault?.id === 'string' ? card.attributes.vault.id : null;
     const customerId = typeof card?.attributes?.vault?.customer?.id === 'string' ? card.attributes.vault.customer.id : null;
+    const netRef = capture?.network_transaction_reference ?? {};
     return {
       orderId: String(res.id ?? orderId),
       captureId: String(capture?.id ?? res.id ?? orderId),
@@ -864,6 +985,9 @@ export class PayPalBilling {
       cardExpiryYear: exp.year,
       vaultTokenId: vaultId,
       providerCustomerId: customerId,
+      networkTxId: typeof netRef.id === 'string' ? netRef.id : null,
+      networkTxNetwork: typeof netRef.network === 'string' ? netRef.network : null,
+      networkTxDate: typeof netRef.date === 'string' ? netRef.date : null,
       paidAt: capture?.create_time ? new Date(capture.create_time) : new Date(),
     };
   }

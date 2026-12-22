@@ -303,6 +303,7 @@ export class BillingService {
       amountCents,
       description,
       customId,
+      vaultForRecurring: true,
     });
 
     await this.audit.log({
@@ -377,12 +378,15 @@ export class BillingService {
       throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the required plan price.', HttpStatus.PAYMENT_REQUIRED);
     }
 
-    // Save verified masked card (and vault token if issued) into Payment Settings automatically
+    // Save verified masked card + permanent vault token + network reference into Payment Settings automatically
     let savedPaymentMethodId: string | undefined;
     if (captured.cardLastDigits) {
       const pm = await this.saveVerifiedCardRecord(organizationId, actorId, {
         vaultTokenId: captured.vaultTokenId,
         providerCustomerId: captured.providerCustomerId,
+        networkTxId: captured.networkTxId,
+        networkTxNetwork: captured.networkTxNetwork,
+        networkTxDate: captured.networkTxDate,
         cardholderName: captured.cardholderName,
         brand: (captured.cardBrand ?? 'CARD').toUpperCase(),
         last4: captured.cardLastDigits,
@@ -744,6 +748,9 @@ export class BillingService {
           data: {
             ...(meta.vaultTokenId ? { vaultTokenId: meta.vaultTokenId, autoChargeReady: true } : {}),
             ...(meta.providerCustomerId ? { providerCustomerId: meta.providerCustomerId } : {}),
+            ...(meta.networkTxId ? { networkTxId: meta.networkTxId } : {}),
+            ...(meta.networkTxNetwork ? { networkTxNetwork: meta.networkTxNetwork } : {}),
+            ...(meta.networkTxDate ? { networkTxDate: meta.networkTxDate } : {}),
             ...(meta.cardholderName ? { cardholderName: meta.cardholderName } : {}),
             ...(meta.expiryMonth != null ? { expiryMonth: meta.expiryMonth } : {}),
             ...(meta.expiryYear != null ? { expiryYear: meta.expiryYear } : {}),
@@ -761,6 +768,9 @@ export class BillingService {
           type: 'CARD',
           vaultTokenId: meta.vaultTokenId,
           providerCustomerId: meta.providerCustomerId,
+          networkTxId: meta.networkTxId,
+          networkTxNetwork: meta.networkTxNetwork,
+          networkTxDate: meta.networkTxDate,
           cardholderName: meta.cardholderName,
           brand: meta.brand,
           last4: meta.last4,
@@ -1132,6 +1142,9 @@ export class BillingService {
       customId,
       idempotencyKey,
       isSubsequentRenewal: false,
+      previousNetworkTransaction: pm.networkTxId
+        ? { id: pm.networkTxId, network: pm.networkTxNetwork, date: pm.networkTxDate }
+        : undefined,
     });
     if (charged.status !== 'COMPLETED') {
       throw new AppError('PAYMENT_REQUIRED', `Card payment was declined (status: ${charged.status}).`, HttpStatus.PAYMENT_REQUIRED);

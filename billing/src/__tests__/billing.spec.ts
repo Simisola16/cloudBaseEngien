@@ -762,11 +762,18 @@ describe('PayPalBilling (USD)', () => {
       customId: 'cb_org1__daily-test__DAILY__auto1',
       idempotencyKey: 'cb-auto-sub1-20261223',
       isSubsequentRenewal: true,
+      previousNetworkTransaction: { id: 'NET123456', network: 'VISA', date: '2026-12-22' },
     });
     expect(autoCharge.status).toBe('COMPLETED');
     expect(autoCharge.amountCents).toBe(100);
     const chargeReq = seenCalls.find((c) => c.url.endsWith('/v2/checkout/orders'));
     expect(chargeReq?.headers?.['PayPal-Request-Id']).toBe('cb-auto-sub1-20261223');
-    expect(chargeReq?.body.payment_source.token).toEqual({ id: 'vt_12345', type: 'PAYMENT_METHOD_TOKEN' });
+    expect(chargeReq?.body.payment_source.card.vault_id).toBe('vt_12345');
+    expect(chargeReq?.body.payment_source.card.stored_credential).toMatchObject({
+      payment_initiator: 'MERCHANT',
+      payment_type: 'RECURRING',
+      usage: 'SUBSEQUENT',
+      previous_network_transaction_reference: { id: 'NET123456', network: 'VISA', date: '2026-12-22' },
+    });
   });
 });

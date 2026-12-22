@@ -540,6 +540,9 @@ model PaymentMethod {
   type               String              @default("CARD")
   vaultTokenId       String?
   providerCustomerId String?
+  networkTxId        String?
+  networkTxNetwork   String?
+  networkTxDate      String?
   cardholderName     String?
   brand              String              @default("CARD")
   last4              String
