@@ -345,10 +345,14 @@ export class PayPalBilling {
       error_description?: string;
     };
     if (!res.ok || !json.access_token) {
+      const detail = json.error_description || json.error || `HTTP ${res.status}`;
+      const isAuthMismatch = res.status === 401 || json.error === 'invalid_client';
       throw new PayPalBillingError(
         'PAYPAL_ERROR',
-        json.error_description || json.error || `PayPal OAuth failed with HTTP ${res.status}`,
-        res.status >= 400 && res.status < 500 ? res.status : 502,
+        isAuthMismatch
+          ? `Payment gateway authentication failed (${this.mode} mode): ${detail}. Ensure PAYPAL_MODE matches PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET on the server.`
+          : detail,
+        isAuthMismatch ? 502 : res.status >= 400 && res.status < 500 ? res.status : 502,
       );
     }
     const expiresInSec = Number(json.expires_in ?? 3000);
@@ -376,11 +380,14 @@ export class PayPalBilling {
     }
     const json = (await res.json().catch(() => ({}))) as Record<string, any>;
     if (!res.ok) {
+      if (res.status === 401) {
+        this.cachedToken = undefined;
+      }
       const detail = Array.isArray(json.details) && json.details[0]?.description ? `: ${json.details[0].description}` : '';
       throw new PayPalBillingError(
         'PAYPAL_ERROR',
         `${json.message || json.error_description || `PayPal API failed with HTTP ${res.status}`}${detail}`,
-        res.status >= 400 && res.status < 500 ? res.status : 502,
+        res.status === 401 ? 502 : res.status >= 400 && res.status < 500 ? res.status : 502,
       );
     }
     return json as T;
