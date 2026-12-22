@@ -616,5 +616,40 @@ describe('Cloudbase Control Plane API (E2E)', () => {
     expect(subRes.body.data.paymentProvider).toBe('paypal');
     expect(subRes.body.data.subscription.status).toBe('ACTIVE');
     expect(subRes.body.data.subscription.paymentProvider).toBe('PAYPAL');
+
+    // Verify invoice list, real vector PDF binary generation, email endpoint, and cross-tenant isolation
+    const invList = await request(app.getHttpServer())
+      .get('/v1/billing/invoices')
+      .set('Authorization', `Bearer ${ppCustomer.token}`)
+      .set('X-Organization-Id', ppCustomer.orgId)
+      .expect(200);
+    expect(invList.body.data.length).toBeGreaterThanOrEqual(1);
+    const invoiceId = invList.body.data[0].id as string;
+
+    const pdfRes = await request(app.getHttpServer())
+      .get(`/v1/billing/invoices/${invoiceId}/pdf`)
+      .set('Authorization', `Bearer ${ppCustomer.token}`)
+      .set('X-Organization-Id', ppCustomer.orgId)
+      .buffer(true)
+      .expect(200);
+    expect(pdfRes.headers['content-type']).toContain('application/pdf');
+    expect(Buffer.isBuffer(pdfRes.body) ? pdfRes.body.subarray(0, 5).toString('utf8') : String(pdfRes.text).slice(0, 5)).toBe('%PDF-');
+
+    const mailRes = await request(app.getHttpServer())
+      .post(`/v1/billing/invoices/${invoiceId}/email`)
+      .set('Authorization', `Bearer ${ppCustomer.token}`)
+      .set('X-Organization-Id', ppCustomer.orgId)
+      .send({ email: 'finance@pporg.example' })
+      .expect(200);
+    expect(mailRes.body.data.recipient).toBe('finance@pporg.example');
+    expect(mailRes.body.data.filename).toMatch(/^CloudBase-Invoice-.*\.pdf$/);
+
+    // Cross-tenant PDF isolation: another org cannot fetch this invoice PDF
+    const otherUser = await registerAndLogin('intruder@example.com', 'Other User', 'Other Org');
+    await request(app.getHttpServer())
+      .get(`/v1/billing/invoices/${invoiceId}/pdf`)
+      .set('Authorization', `Bearer ${otherUser.token}`)
+      .set('X-Organization-Id', otherUser.orgId)
+      .expect(404);
   });
 });

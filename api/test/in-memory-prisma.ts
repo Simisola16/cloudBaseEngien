@@ -152,6 +152,20 @@ export function createInMemoryPrisma() {
     } else if (model === 'subscription') {
       if (include.plan) copy.plan = tables.subscriptionPlan.find((p) => p.id === row.planId) ?? null;
       if (include.organization) copy.organization = tables.organization.find((o) => o.id === row.organizationId) ?? null;
+    } else if (model === 'invoice') {
+      if (include.organization) {
+        const org = tables.organization.find((o) => o.id === row.organizationId) ?? null;
+        copy.organization = org
+          ? { ...org, owner: tables.user.find((u) => u.id === org.ownerId) ?? null }
+          : null;
+      }
+      if (include.subscription) {
+        const sub = tables.subscription.find((s) => s.id === row.subscriptionId) ?? null;
+        copy.subscription = sub ? hydrate('subscription', sub, { plan: true }) : null;
+      }
+      if (include.payments) {
+        copy.payments = tables.payment.filter((p) => p.invoiceId === row.id);
+      }
     } else if (model === 'backup') {
       if (include.instance) copy.instance = tables.databaseInstance.find((d) => d.id === row.instanceId) ?? null;
     } else if (model === 'storageBucket') {

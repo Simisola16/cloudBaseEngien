@@ -12,6 +12,8 @@ import { AuditService } from './audit/audit.service';
 import { AuditController } from './audit/audit.controller';
 import { NotificationsService } from './notifications/notifications.service';
 import { NotificationsController } from './notifications/notifications.controller';
+import { EmailService } from './notifications/email.service';
+import { InvoicePdfService } from './billing/invoice-pdf.service';
 import { AuthService } from './auth/auth.service';
 import { AuthController } from './auth/auth.controller';
 import { UsersController } from './users/users.controller';
@@ -73,6 +75,8 @@ import { PresenceController } from './presence/presence.controller';
     ProviderRuntimeService,
     AuditService,
     NotificationsService,
+    EmailService,
+    InvoicePdfService,
     AuthService,
     ProvidersService,
     ProvisioningService,

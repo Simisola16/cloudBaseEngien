@@ -1,5 +1,6 @@
-import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { annualPriceCents, buildPaginationMeta, normalizePagination, planInputSchema, UserRole } from '@cloudbase/shared';
 import { estimateMargin, ledgerKey, priceForInterval } from '@cloudbase/billing';
 import { sanitizePlainText } from '@cloudbase/security';
@@ -18,6 +19,7 @@ import { AuditService } from '../audit/audit.service';
 import { AppError } from '../common/errors';
 import { paginated } from '../common/envelope';
 import { computePresenceStatus } from '../presence/presence.service';
+import { BillingService } from '../billing/billing.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -30,6 +32,7 @@ export class AdminController {
     private readonly runtime: ProviderRuntimeService,
     private readonly queue: QueueService,
     private readonly audit: AuditService,
+    private readonly billingService: BillingService,
   ) {}
 
   // ────────────────────────── Overview ──────────────────────────
@@ -862,9 +865,32 @@ export class AdminController {
   @RequirePermissions('admin:read')
   async listInvoices() {
     return this.prisma.invoice.findMany({
-      include: { organization: { select: { name: true } } },
+      include: { organization: { select: { name: true, owner: { select: { email: true } } } } },
       orderBy: { createdAt: 'desc' },
       take: 100,
+    });
+  }
+
+  @Get('invoices/:id/pdf')
+  @RequirePermissions('admin:read')
+  async downloadAdminInvoicePdf(@Param('id') id: string, @Res() res: Response) {
+    const { buffer, filename } = await this.billingService.renderInvoicePdf(id);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.send(buffer);
+  }
+
+  @Post('invoices/:id/email')
+  @RequirePermissions('admin:write')
+  async emailAdminInvoice(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { email?: string },
+  ) {
+    return this.billingService.sendInvoiceByEmail(id, {
+      toEmail: body?.email,
+      actorId: auth.userId,
     });
   }
 

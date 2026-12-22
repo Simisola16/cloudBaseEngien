@@ -58,7 +58,12 @@ const envSchema = z.object({
   STORAGE_BUCKET: optionalString,
 
   EMAIL_PROVIDER_API_KEY: optionalString,
-  EMAIL_FROM: z.preprocess(empty, z.string().default('Cloudbase <no-reply@example.com>')),
+  EMAIL_FROM: z.preprocess(empty, z.string().default('CloudBase Billing <billing@cloudbase.io>')),
+  SMTP_HOST: optionalString,
+  SMTP_PORT: z.preprocess(empty, z.coerce.number().int().positive().default(587)),
+  SMTP_USER: optionalString,
+  SMTP_PASS: optionalString,
+  SMTP_SECURE: z.preprocess(empty, z.enum(['true', 'false']).default('false')),
 
   OTEL_EXPORTER_OTLP_ENDPOINT: optionalString,
   LOG_LEVEL: z.preprocess(empty, z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info')),
@@ -92,7 +97,11 @@ export interface CloudbaseConfig {
   supabase: { accessToken?: string; organizationSlug?: string };
   aws: { accessKeyId?: string; secretAccessKey?: string; region?: string };
   cloudflare: { accountId?: string; accessKeyId?: string; secretAccessKey?: string; bucket?: string };
-  email: { apiKey?: string; from: string };
+  email: {
+    apiKey?: string;
+    from: string;
+    smtp?: { host: string; port: number; user?: string; pass?: string; secure: boolean };
+  };
   otlpEndpoint?: string;
   logLevel: string;
   /** Diagnostic flags. "Configured" means credentials are present, NOT that they were verified live. */
@@ -200,7 +209,19 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       secretAccessKey: e.CLOUDFLARE_SECRET_ACCESS_KEY,
       bucket: e.STORAGE_BUCKET,
     },
-    email: { apiKey: e.EMAIL_PROVIDER_API_KEY, from: e.EMAIL_FROM },
+    email: {
+      apiKey: e.EMAIL_PROVIDER_API_KEY,
+      from: e.EMAIL_FROM,
+      smtp: e.SMTP_HOST
+        ? {
+            host: e.SMTP_HOST,
+            port: e.SMTP_PORT,
+            user: e.SMTP_USER,
+            pass: e.SMTP_PASS,
+            secure: e.SMTP_SECURE === 'true' || e.SMTP_PORT === 465,
+          }
+        : undefined,
+    },
     otlpEndpoint: e.OTEL_EXPORTER_OTLP_ENDPOINT,
     logLevel: e.LOG_LEVEL,
     flags: {
@@ -217,7 +238,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       isAwsRdsConfigured: Boolean(e.AWS_REGION && ((e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || false)),
       isR2Configured: Boolean(e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_ACCESS_KEY_ID && e.CLOUDFLARE_SECRET_ACCESS_KEY),
       isRedisConfigured: Boolean(e.REDIS_URL),
-      isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY),
+      isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY || (e.SMTP_HOST && e.SMTP_USER && e.SMTP_PASS)),
       isTelemetryConfigured: Boolean(e.OTEL_EXPORTER_OTLP_ENDPOINT),
     },
   };

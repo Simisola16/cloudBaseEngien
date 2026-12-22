@@ -1,5 +1,6 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import type { Response } from 'express';
 import { buildPaginationMeta, normalizePagination } from '@cloudbase/shared';
 import { summarizeLedger, type FlutterwaveWebhookPayload, type PayPalWebhookPayload } from '@cloudbase/billing';
 import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext, type AuthedRequest } from '../common/auth.guard';
@@ -23,10 +24,64 @@ export class BillingController {
     const p = normalizePagination({ page: Number(page), pageSize: Number(pageSize) });
     const where = { organizationId: auth.organizationId! };
     const [rows, total] = await Promise.all([
-      this.prisma.invoice.findMany({ where, orderBy: { createdAt: 'desc' }, skip: p.skip, take: p.take }),
+      this.prisma.invoice.findMany({
+        where,
+        include: {
+          organization: { select: { id: true, name: true, slug: true, owner: { select: { name: true, email: true } } } },
+          subscription: { include: { plan: { select: { code: true, name: true, entitlements: true } } } },
+          payments: { select: { id: true, status: true, externalTransactionId: true, txRef: true, paidAt: true }, orderBy: { createdAt: 'desc' }, take: 1 },
+        },
+        orderBy: { createdAt: 'desc' },
+        skip: p.skip,
+        take: p.take,
+      }),
       this.prisma.invoice.count({ where }),
     ]);
     return paginated(rows, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @ApiBearerAuth()
+  @Get('invoices/:id')
+  @RequireOrg()
+  @RequirePermissions('billing:read')
+  async getInvoice(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.billingService.getInvoiceDetail(id, auth.organizationId!);
+  }
+
+  @ApiBearerAuth()
+  @Get('invoices/:id/pdf')
+  @RequireOrg()
+  @RequirePermissions('billing:read')
+  async downloadInvoicePdf(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Query('inline') inline: string | undefined,
+    @Res() res: Response,
+  ) {
+    const { buffer, filename } = await this.billingService.renderInvoicePdf(id, auth.organizationId!);
+    const disposition = inline === '1' || inline === 'true' ? 'inline' : 'attachment';
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `${disposition}; filename="${filename}"`);
+    res.setHeader('Content-Length', String(buffer.length));
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.send(buffer);
+  }
+
+  @ApiBearerAuth()
+  @Post('invoices/:id/email')
+  @RequireOrg()
+  @RequirePermissions('billing:read')
+  @HttpCode(HttpStatus.OK)
+  async emailInvoice(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { email?: string },
+  ) {
+    return this.billingService.sendInvoiceByEmail(id, {
+      organizationId: auth.organizationId!,
+      toEmail: body?.email || auth.email,
+      actorId: auth.userId,
+    });
   }
 
   @ApiBearerAuth()

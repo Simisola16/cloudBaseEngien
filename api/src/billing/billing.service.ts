@@ -19,6 +19,8 @@ import { AppConfigService } from '../common/config.service';
 import { AppError } from '../common/errors';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { EmailService } from '../notifications/email.service';
+import { InvoicePdfService, type InvoicePdfData, type InvoicePdfLineItem } from './invoice-pdf.service';
 
 @Injectable()
 export class BillingService {
@@ -27,6 +29,8 @@ export class BillingService {
     private readonly appConfig: AppConfigService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    private readonly invoicePdf: InvoicePdfService,
+    private readonly emailService: EmailService,
   ) {}
 
   async processStripeWebhook(rawBody: Buffer | string, signature: string | undefined) {
@@ -566,7 +570,7 @@ export class BillingService {
         type: 'SUBSCRIPTION_CHARGE',
         amountCents: params.amountCents,
         currency: 'USD',
-        description: `PayPal USD subscription payment (${plan.name} · ${params.interval})`,
+        description: `CloudBase USD subscription payment (${plan.name} · ${params.interval})`,
         referenceType: 'Invoice',
         referenceId: invoice.id,
         idempotencyKey: key,
@@ -574,7 +578,164 @@ export class BillingService {
       },
     });
 
+    // Automatically email official PDF invoice receipt (non-blocking)
+    if (!this.appConfig.config.isTest) {
+      void this.sendInvoiceByEmail(invoice.id, { organizationId: params.organizationId }).catch(() => {});
+    }
+
     return { subscription, invoice };
+  }
+
+  /**
+   * Loads normalized, tenant-checked invoice data for viewing, PDF rendering, or emailing.
+   */
+  async getInvoiceDetail(invoiceId: string, organizationId?: string) {
+    const invoice = await this.prisma.invoice.findUnique({
+      where: { id: invoiceId },
+      include: {
+        organization: {
+          include: {
+            owner: { select: { name: true, email: true } },
+          },
+        },
+        subscription: {
+          include: { plan: true },
+        },
+        payments: {
+          orderBy: { createdAt: 'desc' },
+          take: 5,
+        },
+      },
+    });
+    if (!invoice || (organizationId && invoice.organizationId !== organizationId)) {
+      throw new AppError('NOT_FOUND', 'Invoice not found.', HttpStatus.NOT_FOUND);
+    }
+    return invoice;
+  }
+
+  async renderInvoicePdf(invoiceId: string, organizationId?: string): Promise<{ buffer: Buffer; filename: string; invoiceNumber: string }> {
+    const inv = await this.getInvoiceDetail(invoiceId, organizationId);
+    const invoiceNumber = inv.number || `CB-INV-${inv.id.slice(-8).toUpperCase()}`;
+    const plan = inv.subscription?.plan;
+    const interval = inv.subscription?.interval === 'ANNUAL' ? 'Annual' : 'Monthly';
+    const entitlements = (plan?.entitlements as { maxDatabaseInstances?: number | null; includedStorageGb?: number | null; includedTransferGb?: number | null } | null) ?? null;
+
+    const entParts: string[] = [];
+    if (entitlements?.maxDatabaseInstances != null) entParts.push(`Up to ${entitlements.maxDatabaseInstances} database instance(s)`);
+    if (entitlements?.includedStorageGb != null) entParts.push(`${entitlements.includedStorageGb} GB storage`);
+    if (entitlements?.includedTransferGb != null) entParts.push(`${entitlements.includedTransferGb} GB transfer`);
+
+    const lineItems: InvoicePdfLineItem[] = [
+      {
+        description: plan ? `CloudBase ${plan.name} Plan (${interval} Subscription)` : 'CloudBase Infrastructure Subscription',
+        subtext: entParts.length > 0 ? entParts.join(' · ') : 'Managed multi-provider cloud database & backend infrastructure',
+        quantity: 1,
+        unitPriceCents: inv.amountDueCents,
+        amountCents: inv.amountDueCents,
+      },
+    ];
+
+    const latestPayment = inv.payments[0];
+    const pdfData: InvoicePdfData = {
+      invoiceId: inv.id,
+      invoiceNumber,
+      status: inv.status,
+      currency: inv.currency || 'USD',
+      issuedAt: inv.issuedAt ?? inv.createdAt,
+      paidAt: inv.paidAt,
+      periodStart: inv.periodStart,
+      periodEnd: inv.periodEnd,
+      amountDueCents: inv.amountDueCents,
+      amountPaidCents: inv.amountPaidCents,
+      organization: {
+        id: inv.organization.id,
+        name: inv.organization.name,
+        slug: inv.organization.slug,
+        billingEmail: inv.organization.owner?.email ?? null,
+      },
+      billingContact: {
+        name: inv.organization.owner?.name ?? null,
+        email: inv.organization.owner?.email ?? null,
+      },
+      planName: plan?.name ?? null,
+      billingInterval: inv.subscription?.interval ?? null,
+      paymentReference: latestPayment?.externalTransactionId || latestPayment?.txRef || inv.externalInvoiceId || inv.id,
+      paymentMethodLabel: 'Encrypted Card Payment (USD)',
+      lineItems,
+    };
+
+    const buffer = await this.invoicePdf.generateInvoicePdf(pdfData);
+    const safeFilename = `CloudBase-Invoice-${invoiceNumber.replace(/[^A-Za-z0-9_-]/g, '')}.pdf`;
+    return { buffer, filename: safeFilename, invoiceNumber };
+  }
+
+  async sendInvoiceByEmail(
+    invoiceId: string,
+    options: { organizationId?: string; toEmail?: string; actorId?: string } = {},
+  ) {
+    const inv = await this.getInvoiceDetail(invoiceId, options.organizationId);
+    const recipient = (
+      options.toEmail?.trim() ||
+      inv.organization.owner?.email ||
+      ''
+    ).trim();
+
+    if (!recipient || !recipient.includes('@')) {
+      throw new AppError('VALIDATION_FAILED', 'No valid billing email address found for this organization.', HttpStatus.BAD_REQUEST);
+    }
+
+    const { buffer, filename, invoiceNumber } = await this.renderInvoicePdf(invoiceId, options.organizationId);
+    const fmtUsd = (c: number) => `$${(c / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const fmtDate = (d: Date | null | undefined) =>
+      d ? new Date(d).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' }) : '—';
+
+    const periodLabel =
+      inv.periodStart && inv.periodEnd ? `${fmtDate(inv.periodStart)} – ${fmtDate(inv.periodEnd)}` : fmtDate(inv.issuedAt ?? inv.createdAt);
+    const planLabel = inv.subscription?.plan?.name
+      ? `CloudBase ${inv.subscription.plan.name} (${inv.subscription.interval === 'ANNUAL' ? 'Annual' : 'Monthly'})`
+      : 'CloudBase Infrastructure Plan';
+
+    const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
+    const template = this.emailService.buildInvoiceEmailTemplate({
+      invoiceNumber,
+      organizationName: inv.organization.name,
+      planName: planLabel,
+      amountPaidFormatted: fmtUsd(inv.amountPaidCents || inv.amountDueCents),
+      issuedDate: fmtDate(inv.issuedAt ?? inv.createdAt),
+      periodLabel,
+      status: inv.status,
+      invoicesUrl: `${webUrl}/dashboard/invoices`,
+    });
+
+    const result = await this.emailService.send({
+      to: recipient,
+      subject: template.subject,
+      html: template.html,
+      text: template.text,
+      attachments: [{ filename, content: buffer, contentType: 'application/pdf' }],
+    });
+
+    await this.audit.log({
+      actorId: options.actorId,
+      actorType: options.actorId ? 'USER' : 'SYSTEM',
+      organizationId: inv.organizationId,
+      action: result.sent ? 'billing.invoice.emailed' : 'billing.invoice.email_not_sent',
+      resourceType: 'Invoice',
+      resourceId: inv.id,
+      metadata: { invoiceNumber, recipient, provider: result.provider, sent: result.sent, configured: result.configured },
+    });
+
+    if (result.sent) {
+      await this.notifications.create({
+        organizationId: inv.organizationId,
+        type: 'billing.invoice_sent',
+        title: `Invoice #${invoiceNumber} sent`,
+        body: `Your PDF invoice was emailed to ${recipient}.`,
+        metadata: { invoiceId: inv.id, invoiceNumber, recipient },
+      });
+    }
+
+    return { ...result, invoiceNumber, filename };
   }
 
   /**

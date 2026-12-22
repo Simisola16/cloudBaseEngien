@@ -2,7 +2,7 @@
   "name": "cloudbase-engine",
   "version": "0.1.0",
   "private": true,
-  "description": "Cloudbase Control Plane Backend Engine — NestJS REST API, BullMQ Workers, Prisma PostgreSQL Schema, Multi-Provider Adapters, and Flutterwave USD Billing.",
+  "description": "Cloudbase Control Plane Backend Engine — NestJS REST API, BullMQ Workers, Prisma PostgreSQL Schema, Multi-Provider Adapters, USD Billing, and Automated PDF Invoicing.",
   "engines": {
     "node": ">=20"
   },
