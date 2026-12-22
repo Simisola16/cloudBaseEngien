@@ -670,4 +670,103 @@ describe('PayPalBilling (USD)', () => {
     });
     expect(refunded.type).toBe('SALE_REFUNDED');
   });
+
+  it('prices DAILY ($1/day) and WEEKLY ($2/week) intervals, verifies+voids cards ($0 settled), and charges vaulted tokens idempotently', async () => {
+    const dailyPlan = { monthlyPriceCents: 3000, dailyPriceCents: 100, weeklyPriceCents: null, annualDiscountPercent: 0, isCustomPricing: false };
+    const weeklyPlan = { monthlyPriceCents: 800, dailyPriceCents: null, weeklyPriceCents: 200, annualDiscountPercent: 0, isCustomPricing: false };
+    expect(priceForInterval(dailyPlan, 'DAILY').amountCents).toBe(100);
+    expect(priceForInterval(weeklyPlan, 'WEEKLY').amountCents).toBe(200);
+    expect(parseCloudbaseTxRef(buildCloudbaseTxRef('org1', 'daily-test', 'DAILY', 'n1'))).toEqual({
+      organizationId: 'org1',
+      planCode: 'daily-test',
+      interval: 'DAILY',
+    });
+    expect(parseCloudbaseTxRef(buildCloudbaseTxRef('org1', 'weekly-test', 'WEEKLY', 'n2'))).toEqual({
+      organizationId: 'org1',
+      planCode: 'weekly-test',
+      interval: 'WEEKLY',
+    });
+
+    const seenCalls: Array<{ url: string; body?: any; headers?: Record<string, string> }> = [];
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = init?.body && typeof init.body === 'string' && init.body.startsWith('{') ? JSON.parse(init.body) : undefined;
+      seenCalls.push({ url, body, headers: init?.headers as Record<string, string> });
+      if (url.endsWith('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok_auto', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/v1/billing/plans')) {
+        return new Response(JSON.stringify({ id: 'P-DAILY-1USD', status: 'ACTIVE' }), { status: 201 });
+      }
+      if (url.endsWith('/v2/checkout/orders/ORD-VERIFY-1/authorize')) {
+        return new Response(
+          JSON.stringify({
+            id: 'ORD-VERIFY-1',
+            status: 'COMPLETED',
+            payment_source: { card: { name: 'Alex Morgan', brand: 'VISA', last_digits: '4242', expiry: '2029-12' } },
+            purchase_units: [{ payments: { authorizations: [{ id: 'AUTH-VOID-1', status: 'CREATED' }] } }],
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith('/v2/payments/authorizations/AUTH-VOID-1/void')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/v2/checkout/orders')) {
+        return new Response(
+          JSON.stringify({
+            id: 'ORD-AUTO-1',
+            status: 'COMPLETED',
+            payment_source: { card: { brand: 'VISA', last_digits: '4242' } },
+            purchase_units: [
+              {
+                payments: {
+                  captures: [{ id: 'CAP-AUTO-1', status: 'COMPLETED', amount: { value: '1.00', currency_code: 'USD' } }],
+                },
+              },
+            ],
+          }),
+          { status: 201 },
+        );
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const pp = new PayPalBilling({
+      clientId: 'cid_live',
+      clientSecret: 'sec_live',
+      webhookId: 'WH_LIVE',
+      mode: 'live',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const dailyPpPlan = await pp.createBillingPlan({
+      productId: 'PROD-1',
+      name: 'CloudBase Daily Auto-Pay',
+      description: '$1/day automatic test plan',
+      amountCents: 100,
+      interval: 'DAILY',
+    });
+    expect(dailyPpPlan.id).toBe('P-DAILY-1USD');
+    const planReq = seenCalls.find((c) => c.url.endsWith('/v1/billing/plans'));
+    expect(planReq?.body.billing_cycles[0].frequency.interval_unit).toBe('DAY');
+    expect(planReq?.body.billing_cycles[0].pricing_scheme.fixed_price.value).toBe('1.00');
+
+    const verifiedCard = await pp.authorizeAndVoidCardOrder('ORD-VERIFY-1');
+    expect(verifiedCard).toMatchObject({ brand: 'VISA', last4: '4242', expiryMonth: 12, expiryYear: 2029, cardholderName: 'Alex Morgan' });
+    expect(seenCalls.some((c) => c.url.endsWith('/v2/payments/authorizations/AUTH-VOID-1/void'))).toBe(true);
+
+    const autoCharge = await pp.chargeVaultedPaymentToken({
+      vaultTokenId: 'vt_12345',
+      amountCents: 100,
+      description: 'CloudBase Daily Auto-Renewal',
+      customId: 'cb_org1__daily-test__DAILY__auto1',
+      idempotencyKey: 'cb-auto-sub1-20261223',
+      isSubsequentRenewal: true,
+    });
+    expect(autoCharge.status).toBe('COMPLETED');
+    expect(autoCharge.amountCents).toBe(100);
+    const chargeReq = seenCalls.find((c) => c.url.endsWith('/v2/checkout/orders'));
+    expect(chargeReq?.headers?.['PayPal-Request-Id']).toBe('cb-auto-sub1-20261223');
+    expect(chargeReq?.body.payment_source.token).toEqual({ id: 'vt_12345', type: 'PAYMENT_METHOD_TOKEN' });
+  });
 });

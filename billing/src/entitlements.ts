@@ -55,8 +55,10 @@ export function calculateOverage(entitlements: PlanEntitlements, rates: OverageR
   };
 }
 
+export type SupportedBillingInterval = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
+
 export interface PlanPrice {
-  interval: 'MONTHLY' | 'ANNUAL';
+  interval: SupportedBillingInterval;
   /** Amount charged per billing interval, USD cents. Null for custom pricing. */
   amountCents: number | null;
   /** Equivalent monthly price, USD cents. */
@@ -64,15 +66,54 @@ export interface PlanPrice {
   discountPercent: number;
 }
 
+export function billingIntervalDurationMs(interval: SupportedBillingInterval): number {
+  switch (interval) {
+    case 'DAILY':
+      return 24 * 60 * 60 * 1000;
+    case 'WEEKLY':
+      return 7 * 24 * 60 * 60 * 1000;
+    case 'ANNUAL':
+      return 365 * 24 * 60 * 60 * 1000;
+    case 'MONTHLY':
+    default:
+      return 30 * 24 * 60 * 60 * 1000;
+  }
+}
+
 export function priceForInterval(
-  plan: { monthlyPriceCents: number | null; annualDiscountPercent: number; isCustomPricing: boolean },
-  interval: 'MONTHLY' | 'ANNUAL',
+  plan: {
+    monthlyPriceCents: number | null;
+    dailyPriceCents?: number | null;
+    weeklyPriceCents?: number | null;
+    annualDiscountPercent: number;
+    isCustomPricing: boolean;
+  },
+  interval: SupportedBillingInterval,
   customPriceCents?: number | null,
 ): PlanPrice {
   if (customPriceCents != null) {
-    return { interval, amountCents: customPriceCents, effectiveMonthlyCents: interval === 'ANNUAL' ? Math.round(customPriceCents / 12) : customPriceCents, discountPercent: 0 };
+    const effMonthly =
+      interval === 'ANNUAL'
+        ? Math.round(customPriceCents / 12)
+        : interval === 'DAILY'
+          ? customPriceCents * 30
+          : interval === 'WEEKLY'
+            ? Math.round((customPriceCents * 52) / 12)
+            : customPriceCents;
+    return { interval, amountCents: customPriceCents, effectiveMonthlyCents: effMonthly, discountPercent: 0 };
   }
-  if (plan.isCustomPricing || plan.monthlyPriceCents === null) {
+  if (plan.isCustomPricing) {
+    return { interval, amountCents: null, effectiveMonthlyCents: null, discountPercent: 0 };
+  }
+  if (interval === 'DAILY') {
+    const daily = plan.dailyPriceCents ?? (plan.monthlyPriceCents !== null ? Math.max(100, Math.round(plan.monthlyPriceCents / 30)) : null);
+    return { interval, amountCents: daily, effectiveMonthlyCents: daily !== null ? daily * 30 : null, discountPercent: 0 };
+  }
+  if (interval === 'WEEKLY') {
+    const weekly = plan.weeklyPriceCents ?? (plan.monthlyPriceCents !== null ? Math.max(100, Math.round(plan.monthlyPriceCents / 4)) : null);
+    return { interval, amountCents: weekly, effectiveMonthlyCents: weekly !== null ? weekly * 4 : null, discountPercent: 0 };
+  }
+  if (plan.monthlyPriceCents === null) {
     return { interval, amountCents: null, effectiveMonthlyCents: null, discountPercent: 0 };
   }
   if (interval === 'MONTHLY') {

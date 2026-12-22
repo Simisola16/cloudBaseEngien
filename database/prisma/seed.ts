@@ -49,7 +49,10 @@ interface PlanSeed {
   name: string;
   description: string;
   monthlyPriceCents: number | null;
+  dailyPriceCents?: number | null;
+  weeklyPriceCents?: number | null;
   isCustomPricing: boolean;
+  isPublic?: boolean;
   sortOrder: number;
   entitlements: PlanEntitlements;
   overageRates: OverageRates;
@@ -183,6 +186,72 @@ const PLAN_SEEDS: PlanSeed[] = [
     overageRates: { storagePerGbCents: 0, transferPerGbCents: 0, extraInstanceCents: 0 },
     providerMappings: [],
   },
+  {
+    code: 'daily-test',
+    name: 'Daily Auto-Pay',
+    description: 'Short-cycle $1/day automatic recurring plan for live billing & renewal verification.',
+    monthlyPriceCents: 3000,
+    dailyPriceCents: 100,
+    isCustomPricing: false,
+    isPublic: false,
+    sortOrder: 10,
+    entitlements: {
+      maxDatabaseInstances: 1,
+      includedStorageGb: 5,
+      includedTransferGb: 50,
+      features: [
+        '$1.00 USD billed automatically every 24 hours',
+        '1 database instance',
+        '5 GB included storage',
+        '50 GB included transfer',
+        'Automatic daily PDF invoice & email receipt',
+        'Cancel or pause auto-renew anytime',
+      ],
+      backups: 'DAILY_WHERE_SUPPORTED',
+      monitoring: 'BASIC',
+      support: 'COMMUNITY',
+      teamCollaboration: false,
+      highAvailabilityOptions: false,
+    },
+    overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
+    providerMappings: [
+      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
+      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
+    ],
+  },
+  {
+    code: 'weekly-test',
+    name: 'Weekly Auto-Pay',
+    description: 'Short-cycle $2/week automatic recurring plan for live billing & renewal verification.',
+    monthlyPriceCents: 800,
+    weeklyPriceCents: 200,
+    isCustomPricing: false,
+    isPublic: false,
+    sortOrder: 11,
+    entitlements: {
+      maxDatabaseInstances: 1,
+      includedStorageGb: 10,
+      includedTransferGb: 100,
+      features: [
+        '$2.00 USD billed automatically every 7 days',
+        '1 database instance',
+        '10 GB included storage',
+        '100 GB included transfer',
+        'Automatic weekly PDF invoice & email receipt',
+        'Cancel or pause auto-renew anytime',
+      ],
+      backups: 'DAILY_WHERE_SUPPORTED',
+      monitoring: 'BASIC',
+      support: 'COMMUNITY',
+      teamCollaboration: false,
+      highAvailabilityOptions: false,
+    },
+    overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
+    providerMappings: [
+      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
+      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
+    ],
+  },
 ];
 
 async function seedPlans(): Promise<void> {
@@ -191,7 +260,10 @@ async function seedPlans(): Promise<void> {
       name: plan.name,
       description: plan.description,
       monthlyPriceCents: plan.monthlyPriceCents,
+      dailyPriceCents: plan.dailyPriceCents ?? null,
+      weeklyPriceCents: plan.weeklyPriceCents ?? null,
       isCustomPricing: plan.isCustomPricing,
+      isPublic: plan.isPublic ?? true,
       sortOrder: plan.sortOrder,
       entitlements: plan.entitlements as never,
       overageRates: plan.overageRates as never,
@@ -200,7 +272,9 @@ async function seedPlans(): Promise<void> {
     // Existing plans keep admin-edited pricing: only create when missing.
     const existing = await prisma.subscriptionPlan.findUnique({ where: { code: plan.code } });
     if (!existing) {
-      await prisma.subscriptionPlan.create({ data: { code: plan.code, annualDiscountPercent: plan.isCustomPricing ? 0 : 17, ...data } });
+      await prisma.subscriptionPlan.create({
+        data: { code: plan.code, annualDiscountPercent: plan.isCustomPricing || plan.dailyPriceCents || plan.weeklyPriceCents ? 0 : 17, ...data },
+      });
     }
   }
 }

@@ -1,12 +1,18 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req, Res } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, HttpStatus, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { buildPaginationMeta, normalizePagination } from '@cloudbase/shared';
-import { summarizeLedger, type FlutterwaveWebhookPayload, type PayPalWebhookPayload } from '@cloudbase/billing';
+import { summarizeLedger, type FlutterwaveWebhookPayload, type PayPalBillingInterval, type PayPalWebhookPayload } from '@cloudbase/billing';
 import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext, type AuthedRequest } from '../common/auth.guard';
 import { PrismaService } from '../common/prisma.service';
 import { paginated } from '../common/envelope';
 import { BillingService } from './billing.service';
+import { AutoBillingService } from './auto-billing.service';
+
+function normalizeInterval(raw?: string): PayPalBillingInterval {
+  if (raw === 'DAILY' || raw === 'WEEKLY' || raw === 'ANNUAL' || raw === 'MONTHLY') return raw;
+  return 'MONTHLY';
+}
 
 @ApiTags('Billing')
 @Controller('billing')
@@ -14,6 +20,7 @@ export class BillingController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly billingService: BillingService,
+    private readonly autoBillingService: AutoBillingService,
   ) {}
 
   @ApiBearerAuth()
@@ -114,19 +121,101 @@ export class BillingController {
   }
 
   @ApiBearerAuth()
+  @Get('payment-settings')
+  @RequireOrg()
+  @RequirePermissions('billing:read')
+  async getPaymentSettings(@CurrentAuth() auth: AuthContext) {
+    return this.billingService.getPaymentSettings(auth.organizationId!);
+  }
+
+  @ApiBearerAuth()
+  @Patch('payment-settings')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async updatePaymentSettings(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { autoPayEnabled?: boolean; billingEmail?: string },
+  ) {
+    return this.billingService.updatePaymentSettings(auth.organizationId!, auth.userId, body ?? {});
+  }
+
+  @ApiBearerAuth()
+  @Post('payment-methods/init')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async initAddPaymentMethod(@CurrentAuth() auth: AuthContext) {
+    return this.billingService.initAddPaymentMethod(auth.organizationId!, auth.userId);
+  }
+
+  @ApiBearerAuth()
+  @Post('payment-methods/confirm')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async confirmAddPaymentMethod(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { mode: 'VAULT_V3' | 'AUTH_VOID'; setupTokenId?: string; orderId?: string; setAsDefault?: boolean },
+  ) {
+    return this.billingService.confirmAddPaymentMethod(auth.organizationId!, auth.userId, body);
+  }
+
+  @ApiBearerAuth()
+  @Patch('payment-methods/:id/default')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async setDefaultPaymentMethod(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.billingService.setDefaultPaymentMethod(auth.organizationId!, auth.userId, id);
+  }
+
+  @ApiBearerAuth()
+  @Delete('payment-methods/:id')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async removePaymentMethod(@CurrentAuth() auth: AuthContext, @Param('id') id: string) {
+    return this.billingService.removePaymentMethod(auth.organizationId!, auth.userId, id);
+  }
+
+  @ApiBearerAuth()
+  @Post('charge-saved-card')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async chargeSavedCard(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { planCode: string; interval?: string; paymentMethodId?: string },
+  ) {
+    return this.billingService.chargeWithSavedCard({
+      organizationId: auth.organizationId!,
+      actorId: auth.userId,
+      planCode: body?.planCode,
+      interval: normalizeInterval(body?.interval),
+      paymentMethodId: body?.paymentMethodId,
+    });
+  }
+
+  @ApiBearerAuth()
+  @Post('subscriptions/sync')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async syncRenewals(@CurrentAuth() auth: AuthContext) {
+    return this.autoBillingService.runRenewalCycle(auth.organizationId!);
+  }
+
+  @ApiBearerAuth()
   @Post('paypal/orders')
   @RequireOrg()
   @RequirePermissions('billing:write')
   async createPayPalOrder(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; interval?: 'MONTHLY' | 'ANNUAL' },
+    @Body() body: { planCode: string; interval?: string },
     @Req() req: AuthedRequest,
   ) {
     return this.billingService.createPayPalOrder({
       organizationId: auth.organizationId!,
       actorId: auth.userId,
       planCode: body?.planCode,
-      interval: body?.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
+      interval: normalizeInterval(body?.interval),
       ipAddress: req.ip,
       requestId: req.requestId,
     });
@@ -141,7 +230,7 @@ export class BillingController {
     @CurrentAuth() auth: AuthContext,
     @Param('orderId') orderId: string,
   ) {
-    return this.billingService.captureAndApplyPayPalOrder(auth.organizationId!, orderId);
+    return this.billingService.captureAndApplyPayPalOrder(auth.organizationId!, orderId, auth.userId);
   }
 
   @ApiBearerAuth()

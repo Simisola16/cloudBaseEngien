@@ -7,6 +7,7 @@ import {
   canDowngrade,
   classifyPlanChange,
   priceForInterval,
+  type PayPalBillingInterval,
 } from '@cloudbase/billing';
 import { annualPriceCents, type OverageRates, type PlanEntitlements } from '@cloudbase/shared';
 import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext, type AuthedRequest } from '../common/auth.guard';
@@ -29,8 +30,11 @@ export class SubscriptionsController {
     name: string;
     description: string | null;
     monthlyPriceCents: number | null;
+    dailyPriceCents?: number | null;
+    weeklyPriceCents?: number | null;
     annualDiscountPercent: unknown;
     isCustomPricing: boolean;
+    isPublic?: boolean;
     sortOrder: number;
     entitlements: unknown;
     overageRates: unknown;
@@ -41,13 +45,21 @@ export class SubscriptionsController {
       name: p.name,
       description: p.description,
       monthlyPriceCents: p.monthlyPriceCents,
+      dailyPriceCents: p.dailyPriceCents ?? null,
+      weeklyPriceCents: p.weeklyPriceCents ?? null,
       annualPriceCents: p.monthlyPriceCents !== null ? annualPriceCents(p.monthlyPriceCents, discount) : null,
       annualDiscountPercent: discount,
       isCustomPricing: p.isCustomPricing,
+      isPublic: p.isPublic ?? true,
       sortOrder: p.sortOrder,
       entitlements: p.entitlements,
       overageRates: p.overageRates,
     };
+  }
+
+  private normalizeInterval(raw?: string): PayPalBillingInterval {
+    if (raw === 'DAILY' || raw === 'WEEKLY' || raw === 'ANNUAL' || raw === 'MONTHLY') return raw;
+    return 'MONTHLY';
   }
 
   @Public()
@@ -66,7 +78,11 @@ export class SubscriptionsController {
   @RequirePermissions('billing:read')
   async getSubscription(@CurrentAuth() auth: AuthContext) {
     const orgId = auth.organizationId!;
-    const [subscription, instanceCount, buckets, usageSummaries] = await Promise.all([
+    const [org, subscription, instanceCount, buckets, usageSummaries, paymentMethods, testingPlans] = await Promise.all([
+      this.prisma.organization.findUnique({
+        where: { id: orgId },
+        include: { owner: { select: { email: true } } },
+      }),
       this.prisma.subscription.findFirst({
         where: { organizationId: orgId },
         include: { plan: true },
@@ -80,6 +96,17 @@ export class SubscriptionsController {
         where: { organizationId: orgId, period: 'MONTHLY' },
         orderBy: { periodStart: 'desc' },
         take: 10,
+      }),
+      this.prisma.paymentMethod.findMany({
+        where: { organizationId: orgId, status: 'ACTIVE' },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.subscriptionPlan.findMany({
+        where: {
+          isActive: true,
+          OR: [{ dailyPriceCents: { not: null } }, { weeklyPriceCents: { not: null } }],
+        },
+        orderBy: { sortOrder: 'asc' },
       }),
     ]);
 
@@ -110,17 +137,36 @@ export class SubscriptionsController {
           ? this.appConfig.flutterwave.isWebhookConfigured
           : this.appConfig.config.flags.isStripeWebhookConfigured;
 
+    const defaultPm = paymentMethods.find((m) => m.isDefault) ?? paymentMethods[0] ?? null;
+
     return {
       paymentProvider: provider,
       paypalMode: provider === 'paypal' ? this.appConfig.paypal.mode : undefined,
       paypalClientId: provider === 'paypal' ? this.appConfig.paypal.clientIdValue : undefined,
       billingConfigured,
       webhookConfigured,
+      autoPayEnabled: org?.autoPayEnabled ?? true,
+      billingEmail: org?.billingEmail ?? org?.owner?.email ?? auth.email,
+      paymentMethodsCount: paymentMethods.length,
+      defaultPaymentMethod: defaultPm
+        ? {
+            id: defaultPm.id,
+            brand: defaultPm.brand,
+            last4: defaultPm.last4,
+            expiryMonth: defaultPm.expiryMonth,
+            expiryYear: defaultPm.expiryYear,
+            cardholderName: defaultPm.cardholderName,
+            autoChargeReady: defaultPm.autoChargeReady,
+            isDefault: defaultPm.isDefault,
+          }
+        : null,
+      testingPlans: testingPlans.map((p) => this.serializePlan(p)),
       subscription: subscription
         ? {
             id: subscription.id,
             status: subscription.status,
             interval: subscription.interval,
+            autoRenew: subscription.autoRenew && !subscription.cancelAtPeriodEnd && (org?.autoPayEnabled ?? true),
             paymentProvider: subscription.paymentProvider,
             plan: this.serializePlan(subscription.plan),
             currentPeriodStart: subscription.currentPeriodStart,
@@ -128,11 +174,133 @@ export class SubscriptionsController {
             cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
             customPriceCents: subscription.customPriceCents,
             pastDueSince: subscription.pastDueSince,
+            lastAutoChargeAt: subscription.lastAutoChargeAt,
+            lastAutoChargeError: subscription.lastAutoChargeError,
           }
         : null,
       usage,
       limits,
       overage: overage ? { estimatedCents: overage.totalCents, breakdown: overage } : { estimatedCents: 0, breakdown: null },
+    };
+  }
+
+  /**
+   * Creates or ensures a live recurring PayPal Billing Plan (DAILY / WEEKLY / MONTHLY / ANNUAL)
+   * and returns the PayPal plan ID + custom reference for embedded automatic recurring subscription checkout.
+   */
+  @ApiBearerAuth()
+  @Post('billing/paypal/subscriptions')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async createPayPalRecurringPlanSession(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { planCode: string; interval?: string },
+    @Req() req: AuthedRequest,
+  ) {
+    const interval = this.normalizeInterval(body?.interval);
+    const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: body?.planCode } });
+    if (!plan || !plan.isActive) {
+      throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
+    }
+    if (plan.isCustomPricing) {
+      throw new AppError('VALIDATION_FAILED', 'Enterprise plans require contacting sales.', HttpStatus.BAD_REQUEST);
+    }
+    const org = await this.prisma.organization.findUnique({ where: { id: auth.organizationId! } });
+    if (!org) throw new AppError('NOT_FOUND', 'Organization not found.', HttpStatus.NOT_FOUND);
+
+    const priced = priceForInterval(
+      {
+        monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
+        annualDiscountPercent: Number(plan.annualDiscountPercent),
+        isCustomPricing: false,
+      },
+      interval,
+    );
+    if (!priced.amountCents || priced.amountCents <= 0) {
+      throw new AppError('VALIDATION_FAILED', 'Plan pricing is not configured for this interval.', HttpStatus.BAD_REQUEST);
+    }
+
+    let paypalProductId = plan.paypalProductId;
+    if (!paypalProductId) {
+      paypalProductId = await this.appConfig.paypal.ensureProduct({
+        name: 'CloudBase Cloud Database Infrastructure',
+        description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
+      });
+      await this.prisma.subscriptionPlan.update({
+        where: { id: plan.id },
+        data: { paypalProductId },
+      });
+    }
+
+    let paypalPlanId =
+      interval === 'DAILY'
+        ? plan.paypalDailyPlanId
+        : interval === 'WEEKLY'
+          ? plan.paypalWeeklyPlanId
+          : interval === 'ANNUAL'
+            ? plan.paypalAnnualPlanId
+            : plan.paypalMonthlyPlanId;
+
+    if (!paypalPlanId) {
+      const intervalLabel =
+        interval === 'DAILY' ? 'Daily' : interval === 'WEEKLY' ? 'Weekly' : interval === 'ANNUAL' ? 'Annual' : 'Monthly';
+      const createdPlan = await this.appConfig.paypal.createBillingPlan({
+        productId: paypalProductId,
+        name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
+        description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
+        amountCents: priced.amountCents,
+        interval,
+      });
+      paypalPlanId = createdPlan.id;
+      const updateField =
+        interval === 'DAILY'
+          ? { paypalDailyPlanId: paypalPlanId }
+          : interval === 'WEEKLY'
+            ? { paypalWeeklyPlanId: paypalPlanId }
+            : interval === 'ANNUAL'
+              ? { paypalAnnualPlanId: paypalPlanId }
+              : { paypalMonthlyPlanId: paypalPlanId };
+      await this.prisma.subscriptionPlan.update({
+        where: { id: plan.id },
+        data: updateField,
+      });
+    }
+
+    const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+    const customId = buildCloudbaseTxRef(org.id, plan.code, interval, nonce);
+    const webUrl = this.appConfig.config.webPublicUrl;
+    const checkout = await this.appConfig.paypal.createSubscriptionCheckout({
+      planId: paypalPlanId,
+      customId,
+      customerEmail: org.billingEmail ?? auth.email,
+      customerName: auth.name || org.name,
+      brandName: 'CloudBase',
+      returnUrl: `${webUrl}/dashboard/billing?provider=paypal&status=approved`,
+      cancelUrl: `${webUrl}/dashboard/billing?provider=paypal&status=cancelled`,
+    });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      organizationId: org.id,
+      action: 'billing.recurring_subscription.created',
+      resourceType: 'SubscriptionPlan',
+      resourceId: plan.code,
+      metadata: { interval, paypalPlanId, subscriptionId: checkout.id, amountCents: priced.amountCents },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    return {
+      paypalPlanId,
+      subscriptionId: checkout.id,
+      approvalUrl: checkout.url,
+      customId,
+      amountCents: priced.amountCents,
+      currency: 'USD',
+      interval,
+      autoRenew: true,
     };
   }
 
@@ -142,15 +310,15 @@ export class SubscriptionsController {
   @RequirePermissions('billing:write')
   async createCheckout(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; interval?: 'MONTHLY' | 'ANNUAL' },
+    @Body() body: { planCode: string; interval?: string },
     @Req() req: AuthedRequest,
   ) {
-    const interval = body?.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+    const interval = this.normalizeInterval(body?.interval);
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: body?.planCode } });
     if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
-    if (plan.isCustomPricing || plan.monthlyPriceCents === null) {
+    if (plan.isCustomPricing) {
       throw new AppError('VALIDATION_FAILED', 'Enterprise plans require contacting sales.', HttpStatus.BAD_REQUEST);
     }
 
@@ -160,78 +328,21 @@ export class SubscriptionsController {
     const webUrl = this.appConfig.config.webPublicUrl;
 
     if (this.appConfig.config.paymentProvider === 'paypal') {
-      const priced = priceForInterval(
-        {
-          monthlyPriceCents: plan.monthlyPriceCents,
-          annualDiscountPercent: Number(plan.annualDiscountPercent),
-          isCustomPricing: false,
-        },
-        interval,
-      );
-      const amountCents = priced.amountCents ?? plan.monthlyPriceCents;
-
-      let paypalProductId = plan.paypalProductId;
-      if (!paypalProductId) {
-        paypalProductId = await this.appConfig.paypal.ensureProduct({
-          name: 'CloudBase Cloud Database Infrastructure',
-          description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
-        });
-        await this.prisma.subscriptionPlan.update({
-          where: { id: plan.id },
-          data: { paypalProductId },
-        });
-      }
-
-      let paypalPlanId = interval === 'ANNUAL' ? plan.paypalAnnualPlanId : plan.paypalMonthlyPlanId;
-      if (!paypalPlanId) {
-        const createdPlan = await this.appConfig.paypal.createBillingPlan({
-          productId: paypalProductId,
-          name: `CloudBase ${plan.name} (${interval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
-          description: plan.description ?? `CloudBase ${plan.name} plan billed in USD`,
-          amountCents,
-          interval,
-        });
-        paypalPlanId = createdPlan.id;
-        await this.prisma.subscriptionPlan.update({
-          where: { id: plan.id },
-          data:
-            interval === 'ANNUAL'
-              ? { paypalAnnualPlanId: paypalPlanId }
-              : { paypalMonthlyPlanId: paypalPlanId },
-        });
-      }
-
-      const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
-      const customId = buildCloudbaseTxRef(org.id, plan.code, interval, nonce);
-      const checkout = await this.appConfig.paypal.createSubscriptionCheckout({
-        planId: paypalPlanId,
-        customId,
-        customerEmail: auth.email,
-        customerName: auth.name || org.name,
-        brandName: 'CloudBase',
-        returnUrl: `${webUrl}/dashboard/billing?provider=paypal&status=approved`,
-        cancelUrl: `${webUrl}/dashboard/billing?provider=paypal&status=cancelled`,
-      });
-
-      await this.audit.log({
-        actorId: auth.userId,
-        organizationId: org.id,
-        action: 'billing.checkout.created',
-        resourceType: 'SubscriptionPlan',
-        resourceId: plan.code,
-        metadata: {
-          provider: 'paypal',
-          mode: this.appConfig.paypal.mode,
-          interval,
-          paypalSubscriptionId: checkout.id,
-          amountCents,
-        },
-        ipAddress: req.ip,
-        requestId: req.requestId,
-      });
-
-      return { url: checkout.url, subscriptionId: checkout.id, txRef: customId, provider: 'paypal', mode: this.appConfig.paypal.mode };
+      const sub = await this.createPayPalRecurringPlanSession(auth, { planCode: plan.code, interval }, req);
+      return {
+        url: sub.approvalUrl,
+        subscriptionId: sub.subscriptionId,
+        paypalPlanId: sub.paypalPlanId,
+        txRef: sub.customId,
+        provider: 'paypal',
+        mode: this.appConfig.paypal.mode,
+      };
     }
+
+    if (plan.monthlyPriceCents === null) {
+      throw new AppError('VALIDATION_FAILED', 'Monthly pricing is not configured for this plan.', HttpStatus.BAD_REQUEST);
+    }
+    const legacyInterval: 'MONTHLY' | 'ANNUAL' = interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
 
     if (this.appConfig.config.paymentProvider === 'flutterwave') {
       const priced = priceForInterval(
@@ -240,29 +351,29 @@ export class SubscriptionsController {
           annualDiscountPercent: Number(plan.annualDiscountPercent),
           isCustomPricing: false,
         },
-        interval,
+        legacyInterval,
       );
       const amountCents = priced.amountCents ?? plan.monthlyPriceCents;
 
-      let flwPlanId = interval === 'ANNUAL' ? plan.flutterwaveAnnualPlanId : plan.flutterwaveMonthlyPlanId;
+      let flwPlanId = legacyInterval === 'ANNUAL' ? plan.flutterwaveAnnualPlanId : plan.flutterwaveMonthlyPlanId;
       if (!flwPlanId) {
         const createdPlan = await this.appConfig.flutterwave.createPaymentPlan({
-          name: `Cloudbase ${plan.name} (${interval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
+          name: `Cloudbase ${plan.name} (${legacyInterval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
           amountCents,
-          interval,
+          interval: legacyInterval,
         });
         flwPlanId = createdPlan.id;
         await this.prisma.subscriptionPlan.update({
           where: { id: plan.id },
           data:
-            interval === 'ANNUAL'
+            legacyInterval === 'ANNUAL'
               ? { flutterwaveAnnualPlanId: flwPlanId }
               : { flutterwaveMonthlyPlanId: flwPlanId },
         });
       }
 
       const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
-      const txRef = buildCloudbaseTxRef(org.id, plan.code, interval, nonce);
+      const txRef = buildCloudbaseTxRef(org.id, plan.code, legacyInterval, nonce);
       const logoUrl = webUrl.startsWith('https://') ? `${webUrl.replace(/\/$/, '')}/cloudbase-logo.png` : undefined;
       const checkout = await this.appConfig.flutterwave.createCheckoutLink({
         txRef,
@@ -272,7 +383,7 @@ export class SubscriptionsController {
         organizationId: org.id,
         planCode: plan.code,
         planName: plan.name,
-        interval,
+        interval: legacyInterval,
         paymentPlanId: flwPlanId,
         redirectUrl: `${webUrl}/dashboard/billing?provider=flutterwave`,
         logoUrl,
@@ -284,7 +395,7 @@ export class SubscriptionsController {
         action: 'billing.checkout.created',
         resourceType: 'SubscriptionPlan',
         resourceId: plan.code,
-        metadata: { provider: 'flutterwave', interval, txRef: checkout.txRef, amountCents },
+        metadata: { provider: 'flutterwave', interval: legacyInterval, txRef: checkout.txRef, amountCents },
         ipAddress: req.ip,
         requestId: req.requestId,
       });
@@ -302,7 +413,7 @@ export class SubscriptionsController {
       await this.prisma.organization.update({ where: { id: org.id }, data: { stripeCustomerId } });
     }
 
-    let priceId = interval === 'ANNUAL' ? plan.stripeAnnualPriceId : plan.stripeMonthlyPriceId;
+    let priceId = legacyInterval === 'ANNUAL' ? plan.stripeAnnualPriceId : plan.stripeMonthlyPriceId;
     if (!priceId) {
       const price = priceForInterval(
         { monthlyPriceCents: plan.monthlyPriceCents, annualDiscountPercent: Number(plan.annualDiscountPercent), isCustomPricing: false },
@@ -323,7 +434,7 @@ export class SubscriptionsController {
           stripeAnnualPriceId: synced.annualPriceId,
         },
       });
-      priceId = interval === 'ANNUAL' ? synced.annualPriceId : synced.monthlyPriceId;
+      priceId = legacyInterval === 'ANNUAL' ? synced.annualPriceId : synced.monthlyPriceId;
     }
 
     const session = await this.appConfig.stripe.createCheckoutSession({
@@ -331,7 +442,7 @@ export class SubscriptionsController {
       priceId,
       organizationId: org.id,
       planCode: plan.code,
-      interval,
+      interval: legacyInterval,
       successUrl: `${webUrl}/dashboard/billing?checkout=submitted`,
       cancelUrl: `${webUrl}/dashboard/billing?checkout=canceled`,
     });
@@ -342,7 +453,7 @@ export class SubscriptionsController {
       action: 'billing.checkout.created',
       resourceType: 'SubscriptionPlan',
       resourceId: plan.code,
-      metadata: { provider: 'stripe', interval, sessionId: session.id },
+      metadata: { provider: 'stripe', interval: legacyInterval, sessionId: session.id },
       ipAddress: req.ip,
       requestId: req.requestId,
     });
@@ -382,7 +493,7 @@ export class SubscriptionsController {
   @RequirePermissions('billing:write')
   async changePlan(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; interval?: 'MONTHLY' | 'ANNUAL' },
+    @Body() body: { planCode: string; interval?: string },
     @Req() req: AuthedRequest,
   ) {
     const current = await this.prisma.subscription.findFirst({
@@ -409,7 +520,7 @@ export class SubscriptionsController {
         throw new AppError('PLAN_LIMIT_REACHED', check.reasons.join(' '), HttpStatus.CONFLICT);
       }
     }
-    const interval = body?.interval ?? (current.interval as 'MONTHLY' | 'ANNUAL');
+    const interval = body?.interval ? this.normalizeInterval(body.interval) : ((current.interval as PayPalBillingInterval) ?? 'MONTHLY');
 
     if (this.appConfig.config.paymentProvider === 'paypal' || this.appConfig.config.paymentProvider === 'flutterwave') {
       const checkout = await this.createCheckout(auth, { planCode: target.code, interval }, req);
@@ -476,7 +587,9 @@ export class SubscriptionsController {
     }
     await this.prisma.subscription.update({
       where: { id: current.id },
-      data: atPeriodEnd ? { cancelAtPeriodEnd: true } : { status: 'CANCELED', canceledAt: new Date() },
+      data: atPeriodEnd
+        ? { cancelAtPeriodEnd: true, autoRenew: false }
+        : { status: 'CANCELED', canceledAt: new Date(), autoRenew: false },
     });
     await this.audit.log({
       actorId: auth.userId,
@@ -502,10 +615,19 @@ export class SubscriptionsController {
     if (!current) {
       throw new AppError('CONFLICT', 'No scheduled cancellation found.', HttpStatus.CONFLICT);
     }
+    if (current.paymentProvider === 'PAYPAL' && this.appConfig.paypal.isConfigured && current.externalSubscriptionId?.startsWith('pp_sub_')) {
+      const ppSubId = current.externalSubscriptionId.replace(/^pp_sub_/, '');
+      if (!ppSubId.startsWith('ord_') && !ppSubId.startsWith('sale_')) {
+        await this.appConfig.paypal.activateSubscription(ppSubId).catch(() => {});
+      }
+    }
     if (current.stripeSubscriptionId && this.appConfig.config.paymentProvider === 'stripe') {
       await this.appConfig.stripe.resumeSubscription(current.stripeSubscriptionId);
     }
-    await this.prisma.subscription.update({ where: { id: current.id }, data: { cancelAtPeriodEnd: false } });
+    await this.prisma.subscription.update({
+      where: { id: current.id },
+      data: { cancelAtPeriodEnd: false, autoRenew: true },
+    });
     return { resumed: true };
   }
 }

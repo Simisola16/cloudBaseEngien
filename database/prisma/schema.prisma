@@ -142,8 +142,16 @@ enum SubscriptionStatus {
 }
 
 enum BillingInterval {
+  DAILY
+  WEEKLY
   MONTHLY
   ANNUAL
+}
+
+enum PaymentMethodStatus {
+  ACTIVE
+  EXPIRED
+  REMOVED
 }
 
 enum InvoiceStatus {
@@ -381,6 +389,8 @@ model Organization {
   status                       AccountStatus @default(ACTIVE)
   suspendedReason              String?
   stripeCustomerId             String?       @unique
+  autoPayEnabled               Boolean       @default(true)
+  billingEmail                 String?
   monthlyBudgetCents           Int?
   budgetAlertThresholdPercent  Int           @default(80)
   deletedAt                    DateTime?
@@ -391,6 +401,7 @@ model Organization {
   members             OrganizationMember[]
   invitations         Invitation[]
   subscriptions       Subscription[]
+  paymentMethods      PaymentMethod[]
   databaseInstances   DatabaseInstance[]
   deploymentJobs      DeploymentJob[]
   backups             Backup[]
@@ -453,6 +464,9 @@ model SubscriptionPlan {
   description           String?
   /// USD cents. Null for custom (enterprise) pricing.
   monthlyPriceCents     Int?
+  /// Optional short-cycle USD cents prices (e.g. $1/day daily testing plan, $2/week weekly testing plan).
+  dailyPriceCents       Int?
+  weeklyPriceCents      Int?
   annualDiscountPercent Decimal  @default(0) @db.Decimal(5, 2)
   isCustomPricing       Boolean  @default(false)
   isActive              Boolean  @default(true)
@@ -470,6 +484,8 @@ model SubscriptionPlan {
   flutterwaveMonthlyPlanId  String?
   flutterwaveAnnualPlanId   String?
   paypalProductId           String?
+  paypalDailyPlanId         String?
+  paypalWeeklyPlanId        String?
   paypalMonthlyPlanId       String?
   paypalAnnualPlanId        String?
   createdAt                 DateTime @default(now())
@@ -493,6 +509,10 @@ model Subscription {
   externalSubscriptionId String?            @unique
   currentPeriodStart     DateTime?
   currentPeriodEnd     DateTime?
+  autoRenew            Boolean            @default(true)
+  paymentMethodId      String?
+  lastAutoChargeAt     DateTime?
+  lastAutoChargeError  String?
   cancelAtPeriodEnd    Boolean            @default(false)
   canceledAt           DateTime?
   /// Custom negotiated price (enterprise offers), USD cents per interval.
@@ -502,12 +522,42 @@ model Subscription {
   createdAt            DateTime           @default(now())
   updatedAt            DateTime           @updatedAt
 
-  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  plan         SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
-  invoices     Invoice[]
+  organization  Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan          SubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Restrict)
+  paymentMethod PaymentMethod?   @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+  invoices      Invoice[]
 
   @@index([organizationId, status])
   @@index([planId])
+}
+
+/// Tokenized & masked organization payment methods (PCI-DSS compliant — never stores raw PAN or CVV).
+model PaymentMethod {
+  id                 String              @id @default(cuid())
+  organizationId     String
+  createdById        String?
+  provider           String              @default("PAYPAL")
+  type               String              @default("CARD")
+  vaultTokenId       String?
+  providerCustomerId String?
+  cardholderName     String?
+  brand              String              @default("CARD")
+  last4              String
+  expiryMonth        Int?
+  expiryYear         Int?
+  billingCountry     String?
+  isDefault          Boolean             @default(false)
+  autoChargeReady    Boolean             @default(false)
+  status             PaymentMethodStatus @default(ACTIVE)
+  verifiedAt         DateTime            @default(now())
+  removedAt          DateTime?
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
+
+  organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscriptions Subscription[]
+
+  @@index([organizationId, status, isDefault])
 }
 
 model Product {

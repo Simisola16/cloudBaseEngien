@@ -109,21 +109,30 @@ export type InterpretedFlutterwaveEffect =
 export function parseCloudbaseTxRef(txRef: string | undefined): {
   organizationId?: string;
   planCode?: string;
-  interval?: 'MONTHLY' | 'ANNUAL';
+  interval?: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
 } {
   if (!txRef || !txRef.startsWith('cb_')) return {};
-  // Format: cb_<orgId>__<planCode>__<MONTHLY|ANNUAL>__<nonce>
+  // Format: cb_<orgId>__<planCode>__<DAILY|WEEKLY|MONTHLY|ANNUAL>__<nonce>
   const parts = txRef.slice(3).split('__');
   if (parts.length < 3) return {};
   const [organizationId, planCode, rawInterval] = parts;
+  const interval =
+    rawInterval === 'DAILY' || rawInterval === 'WEEKLY' || rawInterval === 'MONTHLY' || rawInterval === 'ANNUAL'
+      ? rawInterval
+      : undefined;
   return {
     organizationId: organizationId || undefined,
     planCode: planCode || undefined,
-    interval: rawInterval === 'ANNUAL' ? 'ANNUAL' : rawInterval === 'MONTHLY' ? 'MONTHLY' : undefined,
+    interval,
   };
 }
 
-export function buildCloudbaseTxRef(organizationId: string, planCode: string, interval: 'MONTHLY' | 'ANNUAL', nonce: string): string {
+export function buildCloudbaseTxRef(
+  organizationId: string,
+  planCode: string,
+  interval: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL',
+  nonce: string,
+): string {
   return `cb_${organizationId}__${planCode}__${interval}__${nonce}`;
 }
 
@@ -135,10 +144,12 @@ export function interpretFlutterwaveEvent(payload: FlutterwaveWebhookPayload): I
 
   const organizationId = (meta.organizationId as string | undefined) ?? parsedRef.organizationId;
   const planCode = (meta.planCode as string | undefined) ?? parsedRef.planCode;
-  const interval =
+  const rawInterval =
     meta.interval === 'ANNUAL' || meta.interval === 'MONTHLY'
       ? (meta.interval as 'MONTHLY' | 'ANNUAL')
       : parsedRef.interval;
+  const interval: 'MONTHLY' | 'ANNUAL' | undefined =
+    rawInterval === 'ANNUAL' ? 'ANNUAL' : rawInterval === 'MONTHLY' ? 'MONTHLY' : undefined;
 
   if (eventType === 'charge.completed') {
     const txId = String(data.id ?? data.tx_ref ?? '');

@@ -706,16 +706,24 @@ export class AdminController {
     @Body() body: Record<string, unknown>,
     @Req() req: AuthedRequest,
   ) {
-    const priceChanged = body.monthlyPriceCents !== undefined || body.annualDiscountPercent !== undefined;
+    const priceChanged =
+      body.monthlyPriceCents !== undefined ||
+      body.dailyPriceCents !== undefined ||
+      body.weeklyPriceCents !== undefined ||
+      body.annualDiscountPercent !== undefined;
     const updated = await this.prisma.subscriptionPlan.update({
       where: { code },
       data: {
         ...(body.name !== undefined ? { name: String(body.name) } : {}),
         ...(body.description !== undefined ? { description: body.description as string | null } : {}),
         ...(body.monthlyPriceCents !== undefined ? { monthlyPriceCents: body.monthlyPriceCents as number | null } : {}),
+        ...(body.dailyPriceCents !== undefined ? { dailyPriceCents: body.dailyPriceCents as number | null } : {}),
+        ...(body.weeklyPriceCents !== undefined ? { weeklyPriceCents: body.weeklyPriceCents as number | null } : {}),
         ...(body.annualDiscountPercent !== undefined ? { annualDiscountPercent: Number(body.annualDiscountPercent) } : {}),
         ...(priceChanged
           ? {
+              paypalDailyPlanId: null,
+              paypalWeeklyPlanId: null,
               paypalMonthlyPlanId: null,
               paypalAnnualPlanId: null,
               flutterwaveMonthlyPlanId: null,

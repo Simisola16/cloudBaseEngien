@@ -51,6 +51,20 @@ export interface PayPalSubscriptionDetails {
   lastPaymentTime: Date | null;
 }
 
+export type PayPalBillingInterval = 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
+
+export interface VerifiedCardMetadata {
+  vaultTokenId: string | null;
+  providerCustomerId: string | null;
+  cardholderName: string | null;
+  brand: string;
+  last4: string;
+  expiryMonth: number | null;
+  expiryYear: number | null;
+  billingCountry: string | null;
+  autoChargeReady: boolean;
+}
+
 export type InterpretedPayPalEffect =
   | {
       type: 'SUBSCRIPTION_ACTIVATED';
@@ -60,7 +74,7 @@ export type InterpretedPayPalEffect =
       customId?: string;
       organizationId?: string;
       planCode?: string;
-      interval?: 'MONTHLY' | 'ANNUAL';
+      interval?: PayPalBillingInterval;
       subscriberEmail?: string;
       activatedAt: Date;
       nextBillingTime?: Date;
@@ -73,7 +87,7 @@ export type InterpretedPayPalEffect =
       customId?: string;
       organizationId?: string;
       planCode?: string;
-      interval?: 'MONTHLY' | 'ANNUAL';
+      interval?: PayPalBillingInterval;
       amountCents: number;
       currency: string;
       paidAt: Date;
@@ -119,6 +133,19 @@ function toUsdCents(raw: string | number | undefined | null): number {
   const n = Number(raw ?? 0);
   if (!Number.isFinite(n)) return 0;
   return Math.round(n * 100);
+}
+
+function parseCardExpiry(expiry: unknown): { month: number | null; year: number | null } {
+  if (typeof expiry !== 'string' || !expiry.trim()) return { month: null, year: null };
+  // PayPal returns "YYYY-MM" (e.g. "2029-12")
+  const iso = expiry.trim().match(/^(\d{4})-(\d{1,2})$/);
+  if (iso) return { year: Number(iso[1]), month: Number(iso[2]) };
+  const slash = expiry.trim().match(/^(\d{1,2})\/(\d{2,4})$/);
+  if (slash) {
+    const y = Number(slash[2]);
+    return { month: Number(slash[1]), year: y < 100 ? 2000 + y : y };
+  }
+  return { month: null, year: null };
 }
 
 export function interpretPayPalEvent(payload: PayPalWebhookPayload): InterpretedPayPalEffect {
@@ -386,9 +413,17 @@ export class PayPalBilling {
     name: string;
     description: string;
     amountCents: number;
-    interval: 'MONTHLY' | 'ANNUAL';
+    interval: PayPalBillingInterval;
   }): Promise<{ id: string; status: string }> {
     const value = (params.amountCents / 100).toFixed(2);
+    const intervalUnit =
+      params.interval === 'DAILY'
+        ? 'DAY'
+        : params.interval === 'WEEKLY'
+          ? 'WEEK'
+          : params.interval === 'ANNUAL'
+            ? 'YEAR'
+            : 'MONTH';
     const created = await this.request<{ id: string; status: string }>('/v1/billing/plans', {
       method: 'POST',
       body: {
@@ -399,7 +434,7 @@ export class PayPalBilling {
         billing_cycles: [
           {
             frequency: {
-              interval_unit: params.interval === 'ANNUAL' ? 'YEAR' : 'MONTH',
+              interval_unit: intervalUnit,
               interval_count: 1,
             },
             tenure_type: 'REGULAR',
@@ -505,11 +540,238 @@ export class PayPalBilling {
     });
   }
 
+  async suspendSubscription(subscriptionId: string, reason = 'Auto-renew paused by customer from CloudBase Payment Settings'): Promise<void> {
+    await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/suspend`, {
+      method: 'POST',
+      body: { reason },
+    });
+  }
+
   async activateSubscription(subscriptionId: string, reason = 'Resumed from CloudBase Billing'): Promise<void> {
     await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/activate`, {
       method: 'POST',
       body: { reason },
     });
+  }
+
+  /**
+   * Attempts PayPal Vault v3 setup-token creation ($0 card tokenization for off-session auto-billing).
+   * Returns null gracefully when Vault v3 is not enabled on the merchant account (HTTP 403).
+   */
+  async tryCreateVaultSetupToken(requestId: string): Promise<{ id: string; status: string } | null> {
+    try {
+      const created = await this.request<{ id?: string; status?: string }>('/v3/vault/setup-tokens', {
+        method: 'POST',
+        headers: { 'PayPal-Request-Id': requestId },
+        body: {
+          payment_source: {
+            card: {
+              verification_method: 'SCA_WHEN_REQUIRED',
+            },
+          },
+        },
+      });
+      if (!created.id) return null;
+      return { id: created.id, status: String(created.status ?? 'CREATED') };
+    } catch (err) {
+      if (err instanceof PayPalBillingError && (err.statusCode === 403 || err.statusCode === 404)) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Exchanges an approved Vault v3 setup token for a permanent reusable payment token ID.
+   */
+  async createVaultPaymentToken(setupTokenId: string, requestId: string): Promise<VerifiedCardMetadata> {
+    const res = await this.request<Record<string, any>>('/v3/vault/payment-tokens', {
+      method: 'POST',
+      headers: { 'PayPal-Request-Id': requestId },
+      body: {
+        payment_source: {
+          token: {
+            id: setupTokenId,
+            type: 'SETUP_TOKEN',
+          },
+        },
+      },
+    });
+    const card = res.payment_source?.card ?? {};
+    const exp = parseCardExpiry(card.expiry);
+    if (!res.id || !card.last_digits) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'Card vaulting did not return a verified payment token.');
+    }
+    return {
+      vaultTokenId: String(res.id),
+      providerCustomerId: typeof res.customer?.id === 'string' ? res.customer.id : null,
+      cardholderName: typeof card.name === 'string' ? card.name : null,
+      brand: String(card.brand ?? 'CARD').toUpperCase(),
+      last4: String(card.last_digits).slice(-4),
+      expiryMonth: exp.month,
+      expiryYear: exp.year,
+      billingCountry: typeof card.billing_address?.country_code === 'string' ? card.billing_address.country_code : null,
+      autoChargeReady: true,
+    };
+  }
+
+  async deleteVaultPaymentToken(vaultTokenId: string): Promise<void> {
+    await this.request(`/v3/vault/payment-tokens/${encodeURIComponent(vaultTokenId)}`, {
+      method: 'DELETE',
+    }).catch(() => {});
+  }
+
+  /**
+   * Creates a $1.00 AUTHORIZE order for PCI-compliant card verification.
+   * The authorization is immediately voided upon verification so $0.00 is ever settled.
+   */
+  async createCardVerificationOrder(customId: string, requestId: string): Promise<{ id: string; status: string }> {
+    const created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+      method: 'POST',
+      headers: { 'PayPal-Request-Id': requestId },
+      body: {
+        intent: 'AUTHORIZE',
+        purchase_units: [
+          {
+            custom_id: customId,
+            description: 'CloudBase Card Verification (immediately voided — $0.00 settled)',
+            amount: {
+              currency_code: 'USD',
+              value: '1.00',
+            },
+          },
+        ],
+        application_context: {
+          brand_name: 'CloudBase',
+          shipping_preference: 'NO_SHIPPING',
+        },
+      },
+    });
+    if (!created.id) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'Could not initialize card verification session.');
+    }
+    return { id: created.id, status: String(created.status ?? 'CREATED') };
+  }
+
+  /**
+   * Authorizes a $1.00 verification order via bank rails, extracts masked card metadata + optional vault token,
+   * and IMMEDIATELY voids the authorization so $0.00 is settled on the customer's card.
+   */
+  async authorizeAndVoidCardOrder(orderId: string): Promise<VerifiedCardMetadata> {
+    const res = await this.request<Record<string, any>>(
+      `/v2/checkout/orders/${encodeURIComponent(orderId)}/authorize`,
+      { method: 'POST', body: {} },
+    );
+    const unit = Array.isArray(res.purchase_units) ? res.purchase_units[0] : null;
+    const authorization = Array.isArray(unit?.payments?.authorizations) ? unit.payments.authorizations[0] : null;
+    const authId = typeof authorization?.id === 'string' ? authorization.id : null;
+    const status = String(authorization?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
+
+    if (authId) {
+      // Immediately release the $1.00 hold so $0.00 is ever captured/settled
+      await this.request(`/v2/payments/authorizations/${encodeURIComponent(authId)}/void`, {
+        method: 'POST',
+        body: {},
+      }).catch(() => {});
+    }
+
+    if (status !== 'CREATED' && status !== 'COMPLETED' && status !== 'CAPTURED' && status !== 'PENDING') {
+      throw new PayPalBillingError(
+        'PAYPAL_ERROR',
+        `Card verification was declined by the issuing bank (status: ${status}).`,
+        402,
+      );
+    }
+
+    const card = res.payment_source?.card ?? {};
+    const exp = parseCardExpiry(card.expiry);
+    const vaultId = typeof card.attributes?.vault?.id === 'string' ? card.attributes.vault.id : null;
+    const customerId = typeof card.attributes?.vault?.customer?.id === 'string' ? card.attributes.vault.customer.id : null;
+
+    return {
+      vaultTokenId: vaultId,
+      providerCustomerId: customerId,
+      cardholderName: typeof card.name === 'string' ? card.name : null,
+      brand: String(card.brand ?? 'CARD').toUpperCase(),
+      last4: String(card.last_digits ?? '0000').slice(-4),
+      expiryMonth: exp.month,
+      expiryYear: exp.year,
+      billingCountry: typeof card.billing_address?.country_code === 'string' ? card.billing_address.country_code : null,
+      autoChargeReady: Boolean(vaultId),
+    };
+  }
+
+  /**
+   * Executes an off-session merchant-initiated recurring USD charge against a vaulted Payment Method Token.
+   * Uses PayPal-Request-Id idempotency so retries never double-charge a billing cycle.
+   */
+  async chargeVaultedPaymentToken(params: {
+    vaultTokenId: string;
+    amountCents: number;
+    description: string;
+    customId: string;
+    idempotencyKey: string;
+    isSubsequentRenewal?: boolean;
+  }): Promise<{
+    orderId: string;
+    captureId: string;
+    status: string;
+    amountCents: number;
+    currency: string;
+    cardBrand: string | null;
+    cardLastDigits: string | null;
+    paidAt: Date;
+  }> {
+    const value = (params.amountCents / 100).toFixed(2);
+    const res = await this.request<Record<string, any>>('/v2/checkout/orders', {
+      method: 'POST',
+      headers: { 'PayPal-Request-Id': params.idempotencyKey },
+      body: {
+        intent: 'CAPTURE',
+        purchase_units: [
+          {
+            custom_id: params.customId,
+            description: params.description.slice(0, 127),
+            amount: {
+              currency_code: 'USD',
+              value,
+            },
+          },
+        ],
+        payment_source: {
+          token: {
+            id: params.vaultTokenId,
+            type: 'PAYMENT_METHOD_TOKEN',
+          },
+          ...(params.isSubsequentRenewal
+            ? {
+                card: {
+                  stored_credential: {
+                    payment_initiator: 'MERCHANT',
+                    payment_type: 'RECURRING',
+                    usage: 'SUBSEQUENT',
+                  },
+                },
+              }
+            : {}),
+        },
+      },
+    });
+    const unit = Array.isArray(res.purchase_units) ? res.purchase_units[0] : null;
+    const capture = Array.isArray(unit?.payments?.captures) ? unit.payments.captures[0] : null;
+    const status = String(capture?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
+    const amountObj = capture?.amount ?? unit?.amount ?? {};
+    const card = res.payment_source?.card;
+    return {
+      orderId: String(res.id ?? params.idempotencyKey),
+      captureId: String(capture?.id ?? res.id ?? params.idempotencyKey),
+      status,
+      amountCents: toUsdCents(amountObj.value) || params.amountCents,
+      currency: String(amountObj.currency_code ?? 'USD').toUpperCase(),
+      cardBrand: card?.brand ?? null,
+      cardLastDigits: card?.last_digits ?? null,
+      paidAt: capture?.create_time ? new Date(capture.create_time) : new Date(),
+    };
   }
 
   /**
@@ -561,6 +823,11 @@ export class PayPalBilling {
     payerEmail: string | null;
     cardBrand: string | null;
     cardLastDigits: string | null;
+    cardholderName: string | null;
+    cardExpiryMonth: number | null;
+    cardExpiryYear: number | null;
+    vaultTokenId: string | null;
+    providerCustomerId: string | null;
     paidAt: Date;
   }> {
     const res = await this.request<Record<string, any>>(
@@ -572,6 +839,9 @@ export class PayPalBilling {
     const status = String(capture?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
     const amountObj = capture?.amount ?? unit?.amount ?? {};
     const card = res.payment_source?.card;
+    const exp = parseCardExpiry(card?.expiry);
+    const vaultId = typeof card?.attributes?.vault?.id === 'string' ? card.attributes.vault.id : null;
+    const customerId = typeof card?.attributes?.vault?.customer?.id === 'string' ? card.attributes.vault.customer.id : null;
     return {
       orderId: String(res.id ?? orderId),
       captureId: String(capture?.id ?? res.id ?? orderId),
@@ -582,6 +852,11 @@ export class PayPalBilling {
       payerEmail: res.payer?.email_address ?? null,
       cardBrand: card?.brand ?? null,
       cardLastDigits: card?.last_digits ?? null,
+      cardholderName: typeof card?.name === 'string' ? card.name : null,
+      cardExpiryMonth: exp.month,
+      cardExpiryYear: exp.year,
+      vaultTokenId: vaultId,
+      providerCustomerId: customerId,
       paidAt: capture?.create_time ? new Date(capture.create_time) : new Date(),
     };
   }

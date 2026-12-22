@@ -151,6 +151,8 @@ export const SubscriptionStatus = {
 export type SubscriptionStatus = (typeof SubscriptionStatus)[keyof typeof SubscriptionStatus];
 
 export const BillingInterval = {
+  DAILY: 'DAILY',
+  WEEKLY: 'WEEKLY',
   MONTHLY: 'MONTHLY',
   ANNUAL: 'ANNUAL',
 } as const;

@@ -1,6 +1,7 @@
 import { randomBytes } from 'crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import {
+  billingIntervalDurationMs,
   buildCloudbaseTxRef,
   dunningAction,
   interpretFlutterwaveEvent,
@@ -10,9 +11,11 @@ import {
   parseCloudbaseTxRef,
   priceForInterval,
   type FlutterwaveWebhookPayload,
+  type PayPalBillingInterval,
   type PayPalWebhookHeaders,
   type PayPalWebhookPayload,
   type StripeEventLike,
+  type VerifiedCardMetadata,
 } from '@cloudbase/billing';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
@@ -93,7 +96,7 @@ export class BillingService {
         }
         let organizationId = effect.organizationId;
         let planCode = effect.planCode;
-        let interval = effect.interval ?? 'MONTHLY';
+        let interval: PayPalBillingInterval = effect.interval ?? 'MONTHLY';
 
         if ((!organizationId || !planCode) && effect.subscriptionId) {
           const existingSub = await this.prisma.subscription.findUnique({
@@ -103,7 +106,7 @@ export class BillingService {
           if (existingSub) {
             organizationId = existingSub.organizationId;
             planCode = existingSub.plan.code;
-            interval = (existingSub.interval as 'MONTHLY' | 'ANNUAL') ?? 'MONTHLY';
+            interval = (existingSub.interval as PayPalBillingInterval) ?? 'MONTHLY';
           } else if (this.appConfig.paypal.isConfigured && !this.appConfig.config.isTest) {
             const subInfo = await this.appConfig.paypal.getSubscription(effect.subscriptionId);
             const parsed = parseCloudbaseTxRef(subInfo.customId ?? undefined);
@@ -115,10 +118,12 @@ export class BillingService {
 
         if (organizationId && planCode) {
           const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
-          if (plan && plan.monthlyPriceCents !== null && !plan.isCustomPricing) {
+          if (plan && !plan.isCustomPricing) {
             const expected = priceForInterval(
               {
                 monthlyPriceCents: plan.monthlyPriceCents,
+                dailyPriceCents: plan.dailyPriceCents,
+                weeklyPriceCents: plan.weeklyPriceCents,
                 annualDiscountPercent: Number(plan.annualDiscountPercent),
                 isCustomPricing: false,
               },
@@ -257,7 +262,7 @@ export class BillingService {
     organizationId: string;
     actorId: string;
     planCode: string;
-    interval: 'MONTHLY' | 'ANNUAL';
+    interval: PayPalBillingInterval;
     ipAddress?: string;
     requestId?: string;
   }) {
@@ -265,21 +270,34 @@ export class BillingService {
     if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
-    if (plan.isCustomPricing || plan.monthlyPriceCents === null) {
+    if (plan.isCustomPricing) {
       throw new AppError('VALIDATION_FAILED', 'Enterprise plans require contacting sales.', HttpStatus.BAD_REQUEST);
     }
     const priced = priceForInterval(
       {
         monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
         annualDiscountPercent: Number(plan.annualDiscountPercent),
         isCustomPricing: false,
       },
       params.interval,
     );
-    const amountCents = priced.amountCents ?? plan.monthlyPriceCents;
+    if (priced.amountCents === null || priced.amountCents <= 0) {
+      throw new AppError('VALIDATION_FAILED', 'Plan pricing is not configured for this billing interval.', HttpStatus.BAD_REQUEST);
+    }
+    const amountCents = priced.amountCents;
     const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
     const customId = buildCloudbaseTxRef(params.organizationId, plan.code, params.interval, nonce);
-    const description = `CloudBase ${plan.name} Plan (${params.interval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`;
+    const intervalLabel =
+      params.interval === 'DAILY'
+        ? 'Daily'
+        : params.interval === 'WEEKLY'
+          ? 'Weekly'
+          : params.interval === 'ANNUAL'
+            ? 'Annual'
+            : 'Monthly';
+    const description = `CloudBase ${plan.name} Plan (${intervalLabel} USD)`;
 
     const order = await this.appConfig.paypal.createOrder({
       amountCents,
@@ -311,10 +329,11 @@ export class BillingService {
   }
 
   /**
-   * Captures a PayPal Orders v2 order submitted from the embedded Card Fields / PayPal Buttons form,
-   * validates USD amount and organization ownership server-side, and activates the subscription idempotently.
+   * Captures a PayPal Orders v2 order submitted from the embedded Card Fields form,
+   * validates USD amount and organization ownership server-side, records masked card details
+   * into Payment Settings, and activates the subscription idempotently.
    */
-  async captureAndApplyPayPalOrder(organizationId: string, orderId: string) {
+  async captureAndApplyPayPalOrder(organizationId: string, orderId: string, actorId?: string) {
     if (!orderId) {
       throw new AppError('VALIDATION_FAILED', 'orderId is required.', HttpStatus.BAD_REQUEST);
     }
@@ -335,18 +354,20 @@ export class BillingService {
       throw new AppError('FORBIDDEN', 'Order does not belong to the active organization.', HttpStatus.FORBIDDEN);
     }
     const planCode = parsed.planCode;
-    const interval = parsed.interval ?? 'MONTHLY';
+    const interval: PayPalBillingInterval = parsed.interval ?? 'MONTHLY';
     if (!planCode) {
-      throw new AppError('VALIDATION_FAILED', 'Unable to determine subscription plan from PayPal order.', HttpStatus.BAD_REQUEST);
+      throw new AppError('VALIDATION_FAILED', 'Unable to determine subscription plan from order reference.', HttpStatus.BAD_REQUEST);
     }
 
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
-    if (!plan || !plan.isActive || plan.monthlyPriceCents === null) {
+    if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
     const expectedPrice = priceForInterval(
       {
         monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
         annualDiscountPercent: Number(plan.annualDiscountPercent),
         isCustomPricing: plan.isCustomPricing,
       },
@@ -354,6 +375,23 @@ export class BillingService {
     );
     if (expectedPrice.amountCents !== null && captured.amountCents < expectedPrice.amountCents) {
       throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the required plan price.', HttpStatus.PAYMENT_REQUIRED);
+    }
+
+    // Save verified masked card (and vault token if issued) into Payment Settings automatically
+    let savedPaymentMethodId: string | undefined;
+    if (captured.cardLastDigits) {
+      const pm = await this.saveVerifiedCardRecord(organizationId, actorId, {
+        vaultTokenId: captured.vaultTokenId,
+        providerCustomerId: captured.providerCustomerId,
+        cardholderName: captured.cardholderName,
+        brand: (captured.cardBrand ?? 'CARD').toUpperCase(),
+        last4: captured.cardLastDigits,
+        expiryMonth: captured.cardExpiryMonth,
+        expiryYear: captured.cardExpiryYear,
+        billingCountry: null,
+        autoChargeReady: Boolean(captured.vaultTokenId),
+      });
+      savedPaymentMethodId = pm.id;
     }
 
     const result = await this.applyVerifiedPayPalSale({
@@ -366,6 +404,7 @@ export class BillingService {
       amountCents: captured.amountCents,
       currency: 'USD',
       paidAt: captured.paidAt,
+      paymentMethodId: savedPaymentMethodId,
     });
 
     return {
@@ -376,13 +415,14 @@ export class BillingService {
       currency: 'USD',
       cardBrand: captured.cardBrand,
       cardLastDigits: captured.cardLastDigits,
+      autoChargeReady: Boolean(captured.vaultTokenId),
       subscription: result.subscription,
     };
   }
 
   /**
-   * Server-side verification invoked when PayPal redirects back to /dashboard/billing?provider=paypal&subscription_id=...
-   * Never trusts redirect query parameters — verifies directly with PayPal GET /v1/billing/subscriptions/:id.
+   * Server-side verification invoked after recurring subscription approval.
+   * Never trusts client redirect parameters — verifies directly with PayPal GET /v1/billing/subscriptions/:id.
    */
   async verifyAndApplyPayPalSubscription(organizationId: string, subscriptionId: string) {
     if (!subscriptionId) {
@@ -392,7 +432,7 @@ export class BillingService {
     if (verified.status !== 'ACTIVE' && verified.status !== 'APPROVED') {
       throw new AppError(
         'PAYMENT_REQUIRED',
-        `PayPal subscription is not active yet (status: ${verified.status}).`,
+        `Subscription is not active yet (status: ${verified.status}).`,
         HttpStatus.PAYMENT_REQUIRED,
       );
     }
@@ -402,29 +442,31 @@ export class BillingService {
 
     const parsed = parseCloudbaseTxRef(verified.customId ?? undefined);
     if (parsed.organizationId !== organizationId) {
-      throw new AppError('FORBIDDEN', 'PayPal subscription does not belong to the active organization.', HttpStatus.FORBIDDEN);
+      throw new AppError('FORBIDDEN', 'Subscription does not belong to the active organization.', HttpStatus.FORBIDDEN);
     }
     const planCode = parsed.planCode;
-    const interval = parsed.interval ?? 'MONTHLY';
+    const interval: PayPalBillingInterval = parsed.interval ?? 'MONTHLY';
     if (!planCode) {
-      throw new AppError('VALIDATION_FAILED', 'Unable to determine subscription plan from PayPal reference.', HttpStatus.BAD_REQUEST);
+      throw new AppError('VALIDATION_FAILED', 'Unable to determine subscription plan from reference.', HttpStatus.BAD_REQUEST);
     }
 
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
-    if (!plan || !plan.isActive || plan.monthlyPriceCents === null) {
+    if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
     const expectedPrice = priceForInterval(
       {
         monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
         annualDiscountPercent: Number(plan.annualDiscountPercent),
         isCustomPricing: plan.isCustomPricing,
       },
       interval,
     );
-    const amountCents = verified.lastPaymentAmountCents ?? verified.amountCents ?? expectedPrice.amountCents ?? plan.monthlyPriceCents;
+    const amountCents = verified.lastPaymentAmountCents ?? verified.amountCents ?? expectedPrice.amountCents ?? plan.monthlyPriceCents ?? 0;
     if (expectedPrice.amountCents !== null && amountCents < expectedPrice.amountCents) {
-      throw new AppError('PAYMENT_REQUIRED', 'Paid PayPal amount is less than the required plan price.', HttpStatus.PAYMENT_REQUIRED);
+      throw new AppError('PAYMENT_REQUIRED', 'Paid amount is less than the required plan price.', HttpStatus.PAYMENT_REQUIRED);
     }
 
     const paidAt = verified.lastPaymentTime ?? verified.startTime ?? new Date();
@@ -448,25 +490,45 @@ export class BillingService {
       status: verified.status,
       amountCents,
       currency: 'USD',
+      autoRenew: true,
+      nextBillingTime: result.subscription.currentPeriodEnd,
       subscription: result.subscription,
     };
+  }
+
+  async recordVerifiedRenewalSale(params: {
+    organizationId: string;
+    planCode: string;
+    interval: PayPalBillingInterval;
+    paypalSubscriptionId: string;
+    saleId: string;
+    customId?: string;
+    amountCents: number;
+    paidAt: Date;
+    periodEnd?: Date;
+    paymentMethodId?: string;
+    ledgerIdempotencyKey?: string;
+  }) {
+    return this.applyVerifiedPayPalSale({
+      ...params,
+      currency: 'USD',
+    });
   }
 
   private async upsertPayPalSubscription(params: {
     organizationId: string;
     planCode: string;
-    interval: 'MONTHLY' | 'ANNUAL';
+    interval: PayPalBillingInterval;
     paypalSubscriptionId: string;
     periodStart: Date;
     periodEnd?: Date;
+    paymentMethodId?: string;
   }) {
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: params.planCode } });
     if (!plan) {
       throw new AppError('NOT_FOUND', `Plan ${params.planCode} not found.`, HttpStatus.NOT_FOUND);
     }
-    const periodEnd =
-      params.periodEnd ??
-      new Date(params.periodStart.getTime() + (params.interval === 'ANNUAL' ? 365 : 30) * 24 * 60 * 60 * 1000);
+    const periodEnd = params.periodEnd ?? new Date(params.periodStart.getTime() + billingIntervalDurationMs(params.interval));
     const externalSubscriptionId = `pp_sub_${params.paypalSubscriptionId}`;
 
     const existingSub = await this.prisma.subscription.findFirst({
@@ -485,6 +547,10 @@ export class BillingService {
             externalSubscriptionId,
             currentPeriodStart: params.periodStart,
             currentPeriodEnd: periodEnd,
+            autoRenew: true,
+            ...(params.paymentMethodId ? { paymentMethodId: params.paymentMethodId } : {}),
+            lastAutoChargeAt: params.periodStart,
+            lastAutoChargeError: null,
             cancelAtPeriodEnd: false,
             canceledAt: null,
             pastDueSince: null,
@@ -501,6 +567,9 @@ export class BillingService {
             externalSubscriptionId,
             currentPeriodStart: params.periodStart,
             currentPeriodEnd: periodEnd,
+            autoRenew: true,
+            paymentMethodId: params.paymentMethodId ?? null,
+            lastAutoChargeAt: params.periodStart,
           },
         });
 
@@ -510,7 +579,7 @@ export class BillingService {
   private async applyVerifiedPayPalSale(params: {
     organizationId: string;
     planCode: string;
-    interval: 'MONTHLY' | 'ANNUAL';
+    interval: PayPalBillingInterval;
     paypalSubscriptionId: string;
     saleId: string;
     customId?: string;
@@ -518,6 +587,8 @@ export class BillingService {
     currency: string;
     paidAt: Date;
     periodEnd?: Date;
+    paymentMethodId?: string;
+    ledgerIdempotencyKey?: string;
   }) {
     const { subscription, plan, periodEnd } = await this.upsertPayPalSubscription({
       organizationId: params.organizationId,
@@ -526,6 +597,7 @@ export class BillingService {
       paypalSubscriptionId: params.paypalSubscriptionId,
       periodStart: params.paidAt,
       periodEnd: params.periodEnd,
+      paymentMethodId: params.paymentMethodId,
     });
 
     const externalInvoiceId = `pp_inv_${params.saleId}`;
@@ -575,7 +647,7 @@ export class BillingService {
       },
     });
 
-    const key = ledgerKey('paypal-sale-paid', params.saleId);
+    const key = params.ledgerIdempotencyKey ?? ledgerKey('paypal-sale-paid', params.saleId);
     await this.prisma.billingLedgerEntry.upsert({
       where: { idempotencyKey: key },
       update: {},
@@ -598,6 +670,498 @@ export class BillingService {
     }
 
     return { subscription, invoice };
+  }
+
+  // ─────────────────── Payment Settings & Saved Cards ───────────────────
+
+  private sanitizePaymentMethod(pm: {
+    id: string;
+    type: string;
+    provider: string;
+    cardholderName: string | null;
+    brand: string;
+    last4: string;
+    expiryMonth: number | null;
+    expiryYear: number | null;
+    billingCountry: string | null;
+    isDefault: boolean;
+    autoChargeReady: boolean;
+    status: string;
+    verifiedAt: Date;
+    createdAt: Date;
+  }) {
+    // Never expose vaultTokenId or providerCustomerId to browser clients
+    return {
+      id: pm.id,
+      type: pm.type,
+      brand: pm.brand,
+      last4: pm.last4,
+      cardholderName: pm.cardholderName,
+      expiryMonth: pm.expiryMonth,
+      expiryYear: pm.expiryYear,
+      billingCountry: pm.billingCountry,
+      isDefault: pm.isDefault,
+      autoChargeReady: pm.autoChargeReady,
+      status: pm.status,
+      verifiedAt: pm.verifiedAt,
+      createdAt: pm.createdAt,
+    };
+  }
+
+  private async saveVerifiedCardRecord(
+    organizationId: string,
+    actorId: string | undefined,
+    meta: VerifiedCardMetadata,
+    setAsDefault?: boolean,
+  ) {
+    const existingActive = await this.prisma.paymentMethod.findMany({
+      where: { organizationId, status: 'ACTIVE' },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    // Avoid duplicating the exact same card (brand + last4 + expiry); upgrade its vaultTokenId if newly vaulted
+    const duplicate = existingActive.find(
+      (m) =>
+        m.brand.toUpperCase() === meta.brand.toUpperCase() &&
+        m.last4 === meta.last4 &&
+        (meta.expiryMonth == null || m.expiryMonth === meta.expiryMonth) &&
+        (meta.expiryYear == null || m.expiryYear === meta.expiryYear),
+    );
+
+    const shouldBeDefault = setAsDefault ?? (existingActive.length === 0 || Boolean(duplicate?.isDefault));
+
+    return this.prisma.$transaction(async (tx) => {
+      if (shouldBeDefault) {
+        await tx.paymentMethod.updateMany({
+          where: { organizationId, status: 'ACTIVE' },
+          data: { isDefault: false },
+        });
+      }
+
+      if (duplicate) {
+        return tx.paymentMethod.update({
+          where: { id: duplicate.id },
+          data: {
+            ...(meta.vaultTokenId ? { vaultTokenId: meta.vaultTokenId, autoChargeReady: true } : {}),
+            ...(meta.providerCustomerId ? { providerCustomerId: meta.providerCustomerId } : {}),
+            ...(meta.cardholderName ? { cardholderName: meta.cardholderName } : {}),
+            ...(meta.expiryMonth != null ? { expiryMonth: meta.expiryMonth } : {}),
+            ...(meta.expiryYear != null ? { expiryYear: meta.expiryYear } : {}),
+            isDefault: shouldBeDefault,
+            verifiedAt: new Date(),
+          },
+        });
+      }
+
+      return tx.paymentMethod.create({
+        data: {
+          organizationId,
+          createdById: actorId ?? null,
+          provider: 'PAYPAL',
+          type: 'CARD',
+          vaultTokenId: meta.vaultTokenId,
+          providerCustomerId: meta.providerCustomerId,
+          cardholderName: meta.cardholderName,
+          brand: meta.brand,
+          last4: meta.last4,
+          expiryMonth: meta.expiryMonth,
+          expiryYear: meta.expiryYear,
+          billingCountry: meta.billingCountry,
+          isDefault: shouldBeDefault,
+          autoChargeReady: meta.autoChargeReady,
+          status: 'ACTIVE',
+          verifiedAt: new Date(),
+        },
+      });
+    });
+  }
+
+  async getPaymentSettings(organizationId: string) {
+    const [org, methods, subscription] = await Promise.all([
+      this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        include: { owner: { select: { name: true, email: true } } },
+      }),
+      this.prisma.paymentMethod.findMany({
+        where: { organizationId, status: 'ACTIVE' },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      }),
+      this.prisma.subscription.findFirst({
+        where: { organizationId },
+        include: { plan: true, paymentMethod: true },
+        orderBy: { createdAt: 'desc' },
+      }),
+    ]);
+
+    if (!org) {
+      throw new AppError('NOT_FOUND', 'Organization not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const sanitizedMethods = methods.map((m) => this.sanitizePaymentMethod(m));
+    const defaultMethod = sanitizedMethods.find((m) => m.isDefault) ?? sanitizedMethods[0] ?? null;
+
+    let nextChargeAmountCents: number | null = null;
+    if (subscription && !subscription.plan.isCustomPricing) {
+      const p = priceForInterval(
+        {
+          monthlyPriceCents: subscription.plan.monthlyPriceCents,
+          dailyPriceCents: subscription.plan.dailyPriceCents,
+          weeklyPriceCents: subscription.plan.weeklyPriceCents,
+          annualDiscountPercent: Number(subscription.plan.annualDiscountPercent),
+          isCustomPricing: subscription.plan.isCustomPricing,
+        },
+        (subscription.interval as PayPalBillingInterval) ?? 'MONTHLY',
+        subscription.customPriceCents,
+      );
+      nextChargeAmountCents = p.amountCents;
+    }
+
+    const isNativeRecurring = Boolean(
+      subscription?.externalSubscriptionId?.startsWith('pp_sub_') &&
+        !subscription.externalSubscriptionId.startsWith('pp_sub_ord_') &&
+        !subscription.externalSubscriptionId.startsWith('pp_sub_sale_'),
+    );
+
+    return {
+      autoPayEnabled: org.autoPayEnabled,
+      billingEmail: org.billingEmail ?? org.owner?.email ?? '',
+      billingConfigured: this.appConfig.paypal.isConfigured,
+      paypalClientId: this.appConfig.paypal.clientIdValue,
+      paypalMode: this.appConfig.paypal.mode,
+      paymentMethods: sanitizedMethods,
+      defaultPaymentMethod: defaultMethod,
+      activeSubscription: subscription
+        ? {
+            id: subscription.id,
+            planCode: subscription.plan.code,
+            planName: subscription.plan.name,
+            status: subscription.status,
+            interval: subscription.interval,
+            autoRenew: subscription.autoRenew && !subscription.cancelAtPeriodEnd && org.autoPayEnabled,
+            cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
+            currentPeriodStart: subscription.currentPeriodStart,
+            currentPeriodEnd: subscription.currentPeriodEnd,
+            nextChargeAmountCents,
+            lastAutoChargeAt: subscription.lastAutoChargeAt,
+            lastAutoChargeError: subscription.lastAutoChargeError,
+            billingEngine: isNativeRecurring
+              ? 'RECURRING_MANDATE'
+              : defaultMethod?.autoChargeReady
+                ? 'VAULT_AUTO_CHARGE'
+                : 'CARD_ON_FILE',
+          }
+        : null,
+    };
+  }
+
+  async updatePaymentSettings(
+    organizationId: string,
+    actorId: string,
+    body: { autoPayEnabled?: boolean; billingEmail?: string },
+  ) {
+    const patch: { autoPayEnabled?: boolean; billingEmail?: string | null } = {};
+    if (typeof body.autoPayEnabled === 'boolean') {
+      patch.autoPayEnabled = body.autoPayEnabled;
+    }
+    if (body.billingEmail !== undefined) {
+      const trimmed = body.billingEmail.trim();
+      if (trimmed && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+        throw new AppError('VALIDATION_FAILED', 'Please enter a valid billing email address.', HttpStatus.BAD_REQUEST);
+      }
+      patch.billingEmail = trimmed || null;
+    }
+
+    await this.prisma.organization.update({
+      where: { id: organizationId },
+      data: patch,
+    });
+
+    if (typeof body.autoPayEnabled === 'boolean') {
+      const activeSub = await this.prisma.subscription.findFirst({
+        where: { organizationId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (activeSub) {
+        await this.prisma.subscription.update({
+          where: { id: activeSub.id },
+          data: {
+            autoRenew: body.autoPayEnabled,
+            cancelAtPeriodEnd: !body.autoPayEnabled,
+          },
+        });
+
+        // Sync live native recurring PayPal subscription pause/resume when applicable
+        if (
+          this.appConfig.paypal.isConfigured &&
+          activeSub.externalSubscriptionId?.startsWith('pp_sub_') &&
+          !activeSub.externalSubscriptionId.startsWith('pp_sub_ord_') &&
+          !activeSub.externalSubscriptionId.startsWith('pp_sub_sale_')
+        ) {
+          const ppSubId = activeSub.externalSubscriptionId.replace(/^pp_sub_/, '');
+          if (body.autoPayEnabled) {
+            await this.appConfig.paypal.activateSubscription(ppSubId).catch(() => {});
+          } else {
+            await this.appConfig.paypal.suspendSubscription(ppSubId).catch(() => {});
+          }
+        }
+      }
+    }
+
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'billing.payment_settings.updated',
+      resourceType: 'Organization',
+      resourceId: organizationId,
+      metadata: { autoPayEnabled: patch.autoPayEnabled, billingEmailUpdated: body.billingEmail !== undefined },
+    });
+
+    return this.getPaymentSettings(organizationId);
+  }
+
+  /**
+   * Initializes PCI-compliant card addition:
+   * - Uses PayPal Vault v3 setup token ($0 tokenization) when enabled on the merchant account.
+   * - Falls back cleanly to a $1.00 AUTHORIZE verification order that is IMMEDIATELY VOIDED ($0.00 settled).
+   */
+  async initAddPaymentMethod(organizationId: string, actorId: string) {
+    const reqId = `cb-pm-${organizationId.slice(-8)}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+    const vaultToken = await this.appConfig.paypal.tryCreateVaultSetupToken(reqId);
+    if (vaultToken) {
+      return {
+        mode: 'VAULT_V3' as const,
+        setupTokenId: vaultToken.id,
+        orderId: null,
+        verificationNotice: 'Your card is verified and tokenized with $0.00 charged for automatic recurring billing.',
+      };
+    }
+
+    const customId = `cb_verify_${organizationId}_${Date.now().toString(36)}`;
+    const order = await this.appConfig.paypal.createCardVerificationOrder(customId, reqId);
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'billing.payment_method.init',
+      resourceType: 'Organization',
+      resourceId: organizationId,
+      metadata: { mode: 'AUTH_VOID', orderId: order.id },
+    });
+
+    return {
+      mode: 'AUTH_VOID' as const,
+      setupTokenId: null,
+      orderId: order.id,
+      verificationNotice:
+        'A temporary $1.00 bank authorization verifies your card and is voided immediately ($0.00 is settled).',
+    };
+  }
+
+  async confirmAddPaymentMethod(
+    organizationId: string,
+    actorId: string,
+    body: { mode: 'VAULT_V3' | 'AUTH_VOID'; setupTokenId?: string; orderId?: string; setAsDefault?: boolean },
+  ) {
+    let meta: VerifiedCardMetadata;
+    const reqId = `cb-pmc-${organizationId.slice(-8)}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
+
+    if (body.mode === 'VAULT_V3') {
+      if (!body.setupTokenId) {
+        throw new AppError('VALIDATION_FAILED', 'setupTokenId is required.', HttpStatus.BAD_REQUEST);
+      }
+      meta = await this.appConfig.paypal.createVaultPaymentToken(body.setupTokenId, reqId);
+    } else {
+      if (!body.orderId) {
+        throw new AppError('VALIDATION_FAILED', 'orderId is required.', HttpStatus.BAD_REQUEST);
+      }
+      meta = await this.appConfig.paypal.authorizeAndVoidCardOrder(body.orderId);
+    }
+
+    const saved = await this.saveVerifiedCardRecord(organizationId, actorId, meta, body.setAsDefault ?? true);
+
+    // Link active subscription to the new default card
+    if (saved.isDefault) {
+      await this.prisma.subscription.updateMany({
+        where: { organizationId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
+        data: { paymentMethodId: saved.id },
+      });
+    }
+
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'billing.payment_method.added',
+      resourceType: 'PaymentMethod',
+      resourceId: saved.id,
+      metadata: { brand: saved.brand, last4: saved.last4, autoChargeReady: saved.autoChargeReady, mode: body.mode },
+    });
+
+    return {
+      paymentMethod: this.sanitizePaymentMethod(saved),
+      settledAmountCents: 0,
+    };
+  }
+
+  async setDefaultPaymentMethod(organizationId: string, actorId: string, paymentMethodId: string) {
+    const target = await this.prisma.paymentMethod.findFirst({
+      where: { id: paymentMethodId, organizationId, status: 'ACTIVE' },
+    });
+    if (!target) {
+      throw new AppError('NOT_FOUND', 'Payment method not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const updated = await this.prisma.$transaction(async (tx) => {
+      await tx.paymentMethod.updateMany({
+        where: { organizationId, status: 'ACTIVE' },
+        data: { isDefault: false },
+      });
+      const res = await tx.paymentMethod.update({
+        where: { id: target.id },
+        data: { isDefault: true },
+      });
+      await tx.subscription.updateMany({
+        where: { organizationId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
+        data: { paymentMethodId: target.id },
+      });
+      return res;
+    });
+
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'billing.payment_method.set_default',
+      resourceType: 'PaymentMethod',
+      resourceId: target.id,
+      metadata: { brand: target.brand, last4: target.last4 },
+    });
+
+    return this.sanitizePaymentMethod(updated);
+  }
+
+  async removePaymentMethod(organizationId: string, actorId: string, paymentMethodId: string) {
+    const target = await this.prisma.paymentMethod.findFirst({
+      where: { id: paymentMethodId, organizationId, status: 'ACTIVE' },
+    });
+    if (!target) {
+      throw new AppError('NOT_FOUND', 'Payment method not found.', HttpStatus.NOT_FOUND);
+    }
+
+    if (target.vaultTokenId && this.appConfig.paypal.isConfigured) {
+      await this.appConfig.paypal.deleteVaultPaymentToken(target.vaultTokenId);
+    }
+
+    await this.prisma.$transaction(async (tx) => {
+      await tx.paymentMethod.update({
+        where: { id: target.id },
+        data: { status: 'REMOVED', isDefault: false, removedAt: new Date(), vaultTokenId: null, autoChargeReady: false },
+      });
+      if (target.isDefault) {
+        const nextCard = await tx.paymentMethod.findFirst({
+          where: { organizationId, status: 'ACTIVE', id: { not: target.id } },
+          orderBy: { createdAt: 'desc' },
+        });
+        if (nextCard) {
+          await tx.paymentMethod.update({ where: { id: nextCard.id }, data: { isDefault: true } });
+        }
+      }
+    });
+
+    await this.audit.log({
+      actorId,
+      organizationId,
+      action: 'billing.payment_method.removed',
+      resourceType: 'PaymentMethod',
+      resourceId: target.id,
+      metadata: { brand: target.brand, last4: target.last4 },
+    });
+
+    return { removed: true, id: target.id };
+  }
+
+  /**
+   * 1-click charge + automatic recurring enrollment using an organization's saved vaulted card.
+   */
+  async chargeWithSavedCard(params: {
+    organizationId: string;
+    actorId: string;
+    planCode: string;
+    interval: PayPalBillingInterval;
+    paymentMethodId?: string;
+  }) {
+    const pm = await this.prisma.paymentMethod.findFirst({
+      where: {
+        organizationId: params.organizationId,
+        status: 'ACTIVE',
+        ...(params.paymentMethodId ? { id: params.paymentMethodId } : { isDefault: true }),
+      },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+    });
+    if (!pm || !pm.vaultTokenId) {
+      throw new AppError(
+        'CONFLICT',
+        'No tokenized auto-charge card is saved yet. Use Automatic Recurring Checkout below to enroll your card.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: params.planCode } });
+    if (!plan || !plan.isActive || plan.isCustomPricing) {
+      throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
+    }
+    const priced = priceForInterval(
+      {
+        monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
+        annualDiscountPercent: Number(plan.annualDiscountPercent),
+        isCustomPricing: false,
+      },
+      params.interval,
+    );
+    if (!priced.amountCents || priced.amountCents <= 0) {
+      throw new AppError('VALIDATION_FAILED', 'Invalid plan amount for this interval.', HttpStatus.BAD_REQUEST);
+    }
+
+    const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+    const customId = buildCloudbaseTxRef(params.organizationId, plan.code, params.interval, nonce);
+    const idempotencyKey = `cb-saved-${params.organizationId.slice(-8)}-${plan.code}-${nonce}`;
+
+    const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
+      vaultTokenId: pm.vaultTokenId,
+      amountCents: priced.amountCents,
+      description: `CloudBase ${plan.name} (${params.interval} USD)`,
+      customId,
+      idempotencyKey,
+      isSubsequentRenewal: false,
+    });
+    if (charged.status !== 'COMPLETED') {
+      throw new AppError('PAYMENT_REQUIRED', `Card payment was declined (status: ${charged.status}).`, HttpStatus.PAYMENT_REQUIRED);
+    }
+
+    const result = await this.applyVerifiedPayPalSale({
+      organizationId: params.organizationId,
+      planCode: plan.code,
+      interval: params.interval,
+      paypalSubscriptionId: `ord_${charged.orderId}`,
+      saleId: charged.captureId,
+      customId,
+      amountCents: charged.amountCents,
+      currency: 'USD',
+      paidAt: charged.paidAt,
+      paymentMethodId: pm.id,
+    });
+
+    return {
+      verified: true,
+      orderId: charged.orderId,
+      captureId: charged.captureId,
+      amountCents: charged.amountCents,
+      currency: 'USD',
+      cardBrand: pm.brand,
+      cardLastDigits: pm.last4,
+      autoRenew: true,
+      nextBillingTime: result.subscription.currentPeriodEnd,
+      subscription: result.subscription,
+    };
   }
 
   /**
@@ -631,7 +1195,15 @@ export class BillingService {
     const inv = await this.getInvoiceDetail(invoiceId, organizationId);
     const invoiceNumber = inv.number || `CB-INV-${inv.id.slice(-8).toUpperCase()}`;
     const plan = inv.subscription?.plan;
-    const interval = inv.subscription?.interval === 'ANNUAL' ? 'Annual' : 'Monthly';
+    const rawInterval = inv.subscription?.interval;
+    const interval =
+      rawInterval === 'DAILY'
+        ? 'Daily'
+        : rawInterval === 'WEEKLY'
+          ? 'Weekly'
+          : rawInterval === 'ANNUAL'
+            ? 'Annual'
+            : 'Monthly';
     const entitlements = (plan?.entitlements as { maxDatabaseInstances?: number | null; includedStorageGb?: number | null; includedTransferGb?: number | null } | null) ?? null;
 
     const entParts: string[] = [];
@@ -665,7 +1237,7 @@ export class BillingService {
         id: inv.organization.id,
         name: inv.organization.name,
         slug: inv.organization.slug,
-        billingEmail: inv.organization.owner?.email ?? null,
+        billingEmail: inv.organization.billingEmail ?? inv.organization.owner?.email ?? null,
       },
       billingContact: {
         name: inv.organization.owner?.name ?? null,
@@ -690,6 +1262,7 @@ export class BillingService {
     const inv = await this.getInvoiceDetail(invoiceId, options.organizationId);
     const recipient = (
       options.toEmail?.trim() ||
+      inv.organization.billingEmail?.trim() ||
       inv.organization.owner?.email ||
       ''
     ).trim();
@@ -705,8 +1278,10 @@ export class BillingService {
 
     const periodLabel =
       inv.periodStart && inv.periodEnd ? `${fmtDate(inv.periodStart)} – ${fmtDate(inv.periodEnd)}` : fmtDate(inv.issuedAt ?? inv.createdAt);
+    const rawInt = inv.subscription?.interval;
+    const intLabel = rawInt === 'DAILY' ? 'Daily' : rawInt === 'WEEKLY' ? 'Weekly' : rawInt === 'ANNUAL' ? 'Annual' : 'Monthly';
     const planLabel = inv.subscription?.plan?.name
-      ? `CloudBase ${inv.subscription.plan.name} (${inv.subscription.interval === 'ANNUAL' ? 'Annual' : 'Monthly'})`
+      ? `CloudBase ${inv.subscription.plan.name} (${intLabel})`
       : 'CloudBase Infrastructure Plan';
 
     const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
@@ -811,8 +1386,9 @@ export class BillingService {
         const parsedRef = parseCloudbaseTxRef(verifiedTxRef);
         const organizationId = (verifiedMeta.organizationId as string | undefined) ?? effect.organizationId ?? parsedRef.organizationId;
         const planCode = (verifiedMeta.planCode as string | undefined) ?? effect.planCode ?? parsedRef.planCode;
-        const interval =
-          (verifiedMeta.interval as 'MONTHLY' | 'ANNUAL' | undefined) ?? effect.interval ?? parsedRef.interval ?? 'MONTHLY';
+        const rawFlwInterval =
+          (verifiedMeta.interval as string | undefined) ?? effect.interval ?? parsedRef.interval ?? 'MONTHLY';
+        const interval: 'MONTHLY' | 'ANNUAL' = rawFlwInterval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
 
         if (organizationId && planCode) {
           await this.applyVerifiedFlutterwaveCharge({
@@ -922,7 +1498,8 @@ export class BillingService {
       throw new AppError('FORBIDDEN', 'Transaction does not belong to the active organization.', HttpStatus.FORBIDDEN);
     }
     const planCode = (verified.meta.planCode as string | undefined) ?? parsedRef.planCode;
-    const interval = (verified.meta.interval as 'MONTHLY' | 'ANNUAL' | undefined) ?? parsedRef.interval ?? 'MONTHLY';
+    const rawFlwInterval = (verified.meta.interval as string | undefined) ?? parsedRef.interval ?? 'MONTHLY';
+    const interval: 'MONTHLY' | 'ANNUAL' = rawFlwInterval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
     if (!planCode) {
       throw new AppError('VALIDATION_FAILED', 'Unable to determine subscription plan from verified transaction.', HttpStatus.BAD_REQUEST);
     }

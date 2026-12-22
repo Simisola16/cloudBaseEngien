@@ -28,6 +28,7 @@ import { StorageController } from './storage/storage.controller';
 import { ApiKeysController } from './api-keys/api-keys.controller';
 import { SubscriptionsController } from './subscriptions/subscriptions.controller';
 import { BillingService } from './billing/billing.service';
+import { AutoBillingService } from './billing/auto-billing.service';
 import { BillingController } from './billing/billing.controller';
 import { UsageController } from './usage/usage.controller';
 import { MonitoringController } from './monitoring/monitoring.controller';
@@ -81,6 +82,7 @@ import { PresenceController } from './presence/presence.controller';
     ProvidersService,
     ProvisioningService,
     BillingService,
+    AutoBillingService,
     AssistantService,
     PresenceService,
     { provide: APP_GUARD, useClass: ThrottlerGuard },
