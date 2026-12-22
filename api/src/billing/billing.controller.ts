@@ -143,8 +143,13 @@ export class BillingController {
   @Post('payment-methods/init')
   @RequireOrg()
   @RequirePermissions('billing:write')
-  async initAddPaymentMethod(@CurrentAuth() auth: AuthContext) {
-    return this.billingService.initAddPaymentMethod(auth.organizationId!, auth.userId);
+  async initAddPaymentMethod(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body?: { forButtons?: boolean },
+  ) {
+    return this.billingService.initAddPaymentMethod(auth.organizationId!, auth.userId, {
+      forButtons: Boolean(body?.forButtons),
+    });
   }
 
   @ApiBearerAuth()

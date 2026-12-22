@@ -471,6 +471,25 @@ export class PayPalBilling {
     return { id: created.id, status: created.status ?? 'ACTIVE' };
   }
 
+  /**
+   * Verifies that a cached PayPal billing plan ID exists and is active on the current PayPal
+   * environment (prevents stale Sandbox plan IDs from breaking Live mode).
+   */
+  async getBillingPlan(planId: string): Promise<{ id: string; status: string } | null> {
+    try {
+      const res = await this.request<{ id?: string; status?: string }>(
+        `/v1/billing/plans/${encodeURIComponent(planId)}`,
+      );
+      if (!res.id) return null;
+      return { id: res.id, status: String(res.status ?? 'ACTIVE').toUpperCase() };
+    } catch (err) {
+      if (err instanceof PayPalBillingError && (err.statusCode === 404 || err.statusCode === 422)) {
+        return null;
+      }
+      throw err;
+    }
+  }
+
   async createSubscriptionCheckout(params: {
     planId: string;
     customId: string;
@@ -639,7 +658,11 @@ export class PayPalBilling {
    * and CIT recurring stored_credential so the card is bank-verified AND vaulted for automatic
    * future off-session debits. The $1.00 hold is immediately voided so $0.00 is ever settled.
    */
-  async createCardVerificationOrder(customId: string, requestId: string): Promise<{ id: string; status: string }> {
+  async createCardVerificationOrder(
+    customId: string,
+    requestId: string,
+    options?: { includeVaultAttributes?: boolean },
+  ): Promise<{ id: string; status: string }> {
     const baseBody = {
       intent: 'AUTHORIZE',
       purchase_units: [
@@ -676,24 +699,33 @@ export class PayPalBilling {
       },
     };
 
+    const includeVault = options?.includeVaultAttributes !== false;
     let created: { id?: string; status?: string };
-    try {
+    if (includeVault) {
+      try {
+        created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+          method: 'POST',
+          headers: { 'PayPal-Request-Id': requestId },
+          body: withVaultBody,
+        });
+      } catch (err) {
+        // Graceful fallback only if vault attributes are rejected by an upstream policy
+        if (err instanceof PayPalBillingError && (err.statusCode === 400 || err.statusCode === 403 || err.statusCode === 422)) {
+          created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+            method: 'POST',
+            headers: { 'PayPal-Request-Id': `${requestId}-fb` },
+            body: baseBody,
+          });
+        } else {
+          throw err;
+        }
+      }
+    } else {
       created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
         method: 'POST',
         headers: { 'PayPal-Request-Id': requestId },
-        body: withVaultBody,
+        body: baseBody,
       });
-    } catch (err) {
-      // Graceful fallback only if vault attributes are rejected by an upstream policy
-      if (err instanceof PayPalBillingError && (err.statusCode === 400 || err.statusCode === 403 || err.statusCode === 422)) {
-        created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
-          method: 'POST',
-          headers: { 'PayPal-Request-Id': `${requestId}-fb` },
-          body: baseBody,
-        });
-      } else {
-        throw err;
-      }
     }
     if (!created.id) {
       throw new PayPalBillingError('PAYPAL_ERROR', 'Could not initialize card verification session.');

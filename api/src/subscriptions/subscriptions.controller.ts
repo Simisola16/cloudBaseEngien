@@ -194,7 +194,7 @@ export class SubscriptionsController {
   @RequirePermissions('billing:write')
   async createPayPalRecurringPlanSession(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; interval?: string },
+    @Body() body: { planCode: string; interval?: string; forEmbeddedButtons?: boolean },
     @Req() req: AuthedRequest,
   ) {
     const interval = this.normalizeInterval(body?.interval);
@@ -223,6 +223,24 @@ export class SubscriptionsController {
     }
 
     let paypalProductId = plan.paypalProductId;
+    let paypalPlanId =
+      interval === 'DAILY'
+        ? plan.paypalDailyPlanId
+        : interval === 'WEEKLY'
+          ? plan.paypalWeeklyPlanId
+          : interval === 'ANNUAL'
+            ? plan.paypalAnnualPlanId
+            : plan.paypalMonthlyPlanId;
+
+    // Verify cached plan exists on the active PayPal environment (auto-heals Sandbox -> Live switch)
+    if (paypalPlanId) {
+      const existingRemotePlan = await this.appConfig.paypal.getBillingPlan(paypalPlanId);
+      if (!existingRemotePlan || existingRemotePlan.status !== 'ACTIVE') {
+        paypalPlanId = null;
+        paypalProductId = null;
+      }
+    }
+
     if (!paypalProductId) {
       paypalProductId = await this.appConfig.paypal.ensureProduct({
         name: 'CloudBase Cloud Database Infrastructure',
@@ -234,25 +252,36 @@ export class SubscriptionsController {
       });
     }
 
-    let paypalPlanId =
-      interval === 'DAILY'
-        ? plan.paypalDailyPlanId
-        : interval === 'WEEKLY'
-          ? plan.paypalWeeklyPlanId
-          : interval === 'ANNUAL'
-            ? plan.paypalAnnualPlanId
-            : plan.paypalMonthlyPlanId;
-
     if (!paypalPlanId) {
       const intervalLabel =
         interval === 'DAILY' ? 'Daily' : interval === 'WEEKLY' ? 'Weekly' : interval === 'ANNUAL' ? 'Annual' : 'Monthly';
-      const createdPlan = await this.appConfig.paypal.createBillingPlan({
-        productId: paypalProductId,
-        name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
-        description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
-        amountCents: priced.amountCents,
-        interval,
-      });
+      let createdPlan: { id: string; status: string };
+      try {
+        createdPlan = await this.appConfig.paypal.createBillingPlan({
+          productId: paypalProductId,
+          name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
+          description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
+          amountCents: priced.amountCents,
+          interval,
+        });
+      } catch {
+        // Cached productId may be from another environment; recreate product & retry once
+        paypalProductId = await this.appConfig.paypal.ensureProduct({
+          name: 'CloudBase Cloud Database Infrastructure',
+          description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
+        });
+        await this.prisma.subscriptionPlan.update({
+          where: { id: plan.id },
+          data: { paypalProductId },
+        });
+        createdPlan = await this.appConfig.paypal.createBillingPlan({
+          productId: paypalProductId,
+          name: `CloudBase ${plan.name} (${intervalLabel} Auto-Pay USD)`,
+          description: plan.description ?? `CloudBase ${plan.name} automatic recurring plan billed in USD`,
+          amountCents: priced.amountCents,
+          interval,
+        });
+      }
       paypalPlanId = createdPlan.id;
       const updateField =
         interval === 'DAILY'
@@ -270,6 +299,30 @@ export class SubscriptionsController {
 
     const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
     const customId = buildCloudbaseTxRef(org.id, plan.code, interval, nonce);
+
+    if (body?.forEmbeddedButtons) {
+      await this.audit.log({
+        actorId: auth.userId,
+        organizationId: org.id,
+        action: 'billing.recurring_plan.prepared',
+        resourceType: 'SubscriptionPlan',
+        resourceId: plan.code,
+        metadata: { interval, paypalPlanId, amountCents: priced.amountCents },
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+      return {
+        paypalPlanId,
+        subscriptionId: null,
+        approvalUrl: null,
+        customId,
+        amountCents: priced.amountCents,
+        currency: 'USD',
+        interval,
+        autoRenew: true,
+      };
+    }
+
     const webUrl = this.appConfig.config.webPublicUrl;
     const checkout = await this.appConfig.paypal.createSubscriptionCheckout({
       planId: paypalPlanId,
