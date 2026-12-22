@@ -1,0 +1,648 @@
+import { parseCloudbaseTxRef } from './flutterwave.service';
+
+export interface PayPalConfig {
+  clientId?: string;
+  clientSecret?: string;
+  webhookId?: string;
+  mode?: 'sandbox' | 'live';
+  baseUrl?: string;
+  fetchImpl?: typeof fetch;
+}
+
+export class PayPalBillingError extends Error {
+  constructor(
+    public readonly code: 'BILLING_UNCONFIGURED' | 'INVALID_SIGNATURE' | 'PAYPAL_ERROR',
+    message: string,
+    public readonly statusCode = 502,
+  ) {
+    super(message);
+    this.name = 'PayPalBillingError';
+  }
+}
+
+export interface PayPalWebhookHeaders {
+  authAlgo?: string;
+  certUrl?: string;
+  transmissionId?: string;
+  transmissionSig?: string;
+  transmissionTime?: string;
+}
+
+export interface PayPalWebhookPayload {
+  id?: string;
+  event_type?: string;
+  create_time?: string;
+  resource_type?: string;
+  resource?: Record<string, any>;
+}
+
+export interface PayPalSubscriptionDetails {
+  id: string;
+  status: string;
+  planId: string | null;
+  customId: string | null;
+  subscriberEmail: string | null;
+  amountCents: number | null;
+  currency: string;
+  startTime: Date | null;
+  nextBillingTime: Date | null;
+  lastPaymentId: string | null;
+  lastPaymentAmountCents: number | null;
+  lastPaymentTime: Date | null;
+}
+
+export type InterpretedPayPalEffect =
+  | {
+      type: 'SUBSCRIPTION_ACTIVATED';
+      eventId: string;
+      subscriptionId: string;
+      planId?: string;
+      customId?: string;
+      organizationId?: string;
+      planCode?: string;
+      interval?: 'MONTHLY' | 'ANNUAL';
+      subscriberEmail?: string;
+      activatedAt: Date;
+      nextBillingTime?: Date;
+    }
+  | {
+      type: 'SALE_COMPLETED';
+      eventId: string;
+      saleId: string;
+      subscriptionId?: string;
+      customId?: string;
+      organizationId?: string;
+      planCode?: string;
+      interval?: 'MONTHLY' | 'ANNUAL';
+      amountCents: number;
+      currency: string;
+      paidAt: Date;
+    }
+  | {
+      type: 'PAYMENT_FAILED';
+      eventId: string;
+      subscriptionId?: string;
+      customId?: string;
+      organizationId?: string;
+      planCode?: string;
+      amountCents: number;
+      currency: string;
+      reason: string;
+    }
+  | {
+      type: 'SUBSCRIPTION_CANCELED';
+      eventId: string;
+      subscriptionId: string;
+      canceledAt: Date;
+    }
+  | {
+      type: 'SUBSCRIPTION_SUSPENDED';
+      eventId: string;
+      subscriptionId: string;
+      suspendedAt: Date;
+    }
+  | {
+      type: 'SALE_REFUNDED';
+      eventId: string;
+      refundId: string;
+      saleId?: string;
+      amountCents: number;
+      currency: string;
+      refundedAt: Date;
+    }
+  | {
+      type: 'IGNORED';
+      eventType: string;
+    };
+
+function toUsdCents(raw: string | number | undefined | null): number {
+  const n = Number(raw ?? 0);
+  if (!Number.isFinite(n)) return 0;
+  return Math.round(n * 100);
+}
+
+export function interpretPayPalEvent(payload: PayPalWebhookPayload): InterpretedPayPalEffect {
+  const eventType = String(payload.event_type ?? 'unknown');
+  const res = payload.resource ?? {};
+  const customId = typeof res.custom_id === 'string' ? res.custom_id : typeof res.custom === 'string' ? res.custom : undefined;
+  const parsed = parseCloudbaseTxRef(customId);
+  const eventId = String(payload.id ?? `pp_${eventType}_${res.id ?? Date.now()}`);
+
+  if (eventType === 'BILLING.SUBSCRIPTION.ACTIVATED' || eventType === 'BILLING.SUBSCRIPTION.RE-ACTIVATED') {
+    const subscriptionId = String(res.id ?? '');
+    if (!subscriptionId) return { type: 'IGNORED', eventType };
+    return {
+      type: 'SUBSCRIPTION_ACTIVATED',
+      eventId,
+      subscriptionId,
+      planId: typeof res.plan_id === 'string' ? res.plan_id : undefined,
+      customId,
+      organizationId: parsed.organizationId,
+      planCode: parsed.planCode,
+      interval: parsed.interval,
+      subscriberEmail: res.subscriber?.email_address,
+      activatedAt: res.start_time ? new Date(res.start_time) : new Date(),
+      nextBillingTime: res.billing_info?.next_billing_time ? new Date(res.billing_info.next_billing_time) : undefined,
+    };
+  }
+
+  if (eventType === 'PAYMENT.SALE.COMPLETED' || eventType === 'PAYMENT.CAPTURE.COMPLETED') {
+    const saleId = String(res.id ?? '');
+    if (!saleId) return { type: 'IGNORED', eventType };
+    const amountObj = res.amount ?? {};
+    const amountCents = toUsdCents(amountObj.total ?? amountObj.value);
+    const currency = String(amountObj.currency ?? amountObj.currency_code ?? 'USD').toUpperCase();
+    return {
+      type: 'SALE_COMPLETED',
+      eventId,
+      saleId,
+      subscriptionId: typeof res.billing_agreement_id === 'string' ? res.billing_agreement_id : undefined,
+      customId,
+      organizationId: parsed.organizationId,
+      planCode: parsed.planCode,
+      interval: parsed.interval,
+      amountCents,
+      currency,
+      paidAt: res.create_time ? new Date(res.create_time) : new Date(),
+    };
+  }
+
+  if (eventType === 'BILLING.SUBSCRIPTION.PAYMENT.FAILED' || eventType === 'PAYMENT.CAPTURE.DENIED') {
+    const subscriptionId = typeof res.id === 'string' && eventType.startsWith('BILLING.') ? res.id : undefined;
+    const lastFailed = res.billing_info?.last_failed_payment?.amount ?? res.amount ?? {};
+    return {
+      type: 'PAYMENT_FAILED',
+      eventId,
+      subscriptionId,
+      customId,
+      organizationId: parsed.organizationId,
+      planCode: parsed.planCode,
+      amountCents: toUsdCents(lastFailed.value ?? lastFailed.total),
+      currency: String(lastFailed.currency_code ?? lastFailed.currency ?? 'USD').toUpperCase(),
+      reason:
+        res.billing_info?.last_failed_payment?.reason_code ??
+        res.status_details?.reason ??
+        'PayPal payment failed or was denied',
+    };
+  }
+
+  if (eventType === 'BILLING.SUBSCRIPTION.CANCELLED' || eventType === 'BILLING.SUBSCRIPTION.EXPIRED') {
+    const subscriptionId = String(res.id ?? '');
+    if (!subscriptionId) return { type: 'IGNORED', eventType };
+    return {
+      type: 'SUBSCRIPTION_CANCELED',
+      eventId,
+      subscriptionId,
+      canceledAt: res.status_update_time ? new Date(res.status_update_time) : new Date(),
+    };
+  }
+
+  if (eventType === 'BILLING.SUBSCRIPTION.SUSPENDED') {
+    const subscriptionId = String(res.id ?? '');
+    if (!subscriptionId) return { type: 'IGNORED', eventType };
+    return {
+      type: 'SUBSCRIPTION_SUSPENDED',
+      eventId,
+      subscriptionId,
+      suspendedAt: res.status_update_time ? new Date(res.status_update_time) : new Date(),
+    };
+  }
+
+  if (eventType === 'PAYMENT.SALE.REFUNDED' || eventType === 'PAYMENT.CAPTURE.REFUNDED') {
+    const refundId = String(res.id ?? '');
+    if (!refundId) return { type: 'IGNORED', eventType };
+    const amountObj = res.amount ?? {};
+    const upLink = Array.isArray(res.links)
+      ? (res.links.find((l: any) => l.rel === 'up')?.href as string | undefined)
+      : undefined;
+    const captureIdFromLink = upLink ? upLink.split('/').pop() : undefined;
+    return {
+      type: 'SALE_REFUNDED',
+      eventId,
+      refundId,
+      saleId: typeof res.sale_id === 'string' ? res.sale_id : captureIdFromLink,
+      amountCents: toUsdCents(amountObj.total ?? amountObj.value),
+      currency: String(amountObj.currency ?? amountObj.currency_code ?? 'USD').toUpperCase(),
+      refundedAt: res.create_time ? new Date(res.create_time) : new Date(),
+    };
+  }
+
+  return { type: 'IGNORED', eventType };
+}
+
+/**
+ * Production PayPal REST API v1/v2 USD Billing client.
+ * - Uses OAuth2 client_credentials with short-lived token caching.
+ * - Uses PayPal Subscriptions API (Products -> Plans -> Hosted Approval Checkout).
+ * - Always prices and verifies subscriptions in USD.
+ * - Verifies webhook signatures cryptographically through PayPal's verify-webhook-signature endpoint.
+ * - Never touches raw card details and never fakes payment success when unconfigured.
+ */
+export class PayPalBilling {
+  private readonly clientId?: string;
+  private readonly clientSecret?: string;
+  private readonly webhookId?: string;
+  readonly mode: 'sandbox' | 'live';
+  private readonly baseUrl: string;
+  private readonly fetchFn: typeof fetch;
+  private cachedToken?: { accessToken: string; expiresAtMs: number };
+
+  constructor(config: PayPalConfig) {
+    this.clientId = config.clientId;
+    this.clientSecret = config.clientSecret;
+    this.webhookId = config.webhookId;
+    this.mode = config.mode === 'live' ? 'live' : 'sandbox';
+    this.baseUrl = (
+      config.baseUrl ??
+      (this.mode === 'live' ? 'https://api-m.paypal.com' : 'https://api-m.sandbox.paypal.com')
+    ).replace(/\/$/, '');
+    this.fetchFn = config.fetchImpl ?? fetch;
+  }
+
+  get isConfigured(): boolean {
+    return Boolean(this.clientId && this.clientSecret);
+  }
+
+  get isWebhookConfigured(): boolean {
+    return Boolean(this.clientId && this.clientSecret && this.webhookId);
+  }
+
+  /** Publishable PayPal Client ID for loading the client-side Card Fields / Buttons JS SDK (never returns secret). */
+  get clientIdValue(): string | undefined {
+    return this.clientId;
+  }
+
+  private requireCredentials(): { clientId: string; clientSecret: string } {
+    if (!this.clientId || !this.clientSecret) {
+      throw new PayPalBillingError(
+        'BILLING_UNCONFIGURED',
+        'PayPal billing is not configured on this server. Set PAYPAL_CLIENT_ID and PAYPAL_CLIENT_SECRET.',
+        503,
+      );
+    }
+    return { clientId: this.clientId, clientSecret: this.clientSecret };
+  }
+
+  async getAccessToken(): Promise<string> {
+    if (this.cachedToken && this.cachedToken.expiresAtMs > Date.now() + 60_000) {
+      return this.cachedToken.accessToken;
+    }
+    const { clientId, clientSecret } = this.requireCredentials();
+    const auth = Buffer.from(`${clientId}:${clientSecret}`).toString('base64');
+    const res = await this.fetchFn(`${this.baseUrl}/v1/oauth2/token`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${auth}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: 'grant_type=client_credentials',
+    });
+    const json = (await res.json().catch(() => ({}))) as {
+      access_token?: string;
+      expires_in?: number;
+      error?: string;
+      error_description?: string;
+    };
+    if (!res.ok || !json.access_token) {
+      throw new PayPalBillingError(
+        'PAYPAL_ERROR',
+        json.error_description || json.error || `PayPal OAuth failed with HTTP ${res.status}`,
+        res.status >= 400 && res.status < 500 ? res.status : 502,
+      );
+    }
+    const expiresInSec = Number(json.expires_in ?? 3000);
+    this.cachedToken = {
+      accessToken: json.access_token,
+      expiresAtMs: Date.now() + expiresInSec * 1000,
+    };
+    return json.access_token;
+  }
+
+  private async request<T>(path: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}): Promise<T> {
+    const token = await this.getAccessToken();
+    const res = await this.fetchFn(`${this.baseUrl}${path}`, {
+      method: init.method ?? 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        ...(init.headers ?? {}),
+      },
+      body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+    });
+    if (res.status === 204) {
+      return {} as T;
+    }
+    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) {
+      const detail = Array.isArray(json.details) && json.details[0]?.description ? `: ${json.details[0].description}` : '';
+      throw new PayPalBillingError(
+        'PAYPAL_ERROR',
+        `${json.message || json.error_description || `PayPal API failed with HTTP ${res.status}`}${detail}`,
+        res.status >= 400 && res.status < 500 ? res.status : 502,
+      );
+    }
+    return json as T;
+  }
+
+  async ensureProduct(params: { name: string; description: string }): Promise<string> {
+    const existing = await this.request<{ products?: Array<{ id: string; name: string }> }>(
+      '/v1/catalogs/products?page_size=20&page=1',
+    );
+    const match = (existing.products ?? []).find((p) => p.name === params.name);
+    if (match?.id) return match.id;
+
+    const created = await this.request<{ id: string }>('/v1/catalogs/products', {
+      method: 'POST',
+      body: {
+        name: params.name,
+        description: params.description,
+        type: 'SERVICE',
+        category: 'SOFTWARE',
+      },
+    });
+    if (!created.id) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'PayPal did not return a catalog product ID.');
+    }
+    return created.id;
+  }
+
+  async createBillingPlan(params: {
+    productId: string;
+    name: string;
+    description: string;
+    amountCents: number;
+    interval: 'MONTHLY' | 'ANNUAL';
+  }): Promise<{ id: string; status: string }> {
+    const value = (params.amountCents / 100).toFixed(2);
+    const created = await this.request<{ id: string; status: string }>('/v1/billing/plans', {
+      method: 'POST',
+      body: {
+        product_id: params.productId,
+        name: params.name,
+        description: params.description,
+        status: 'ACTIVE',
+        billing_cycles: [
+          {
+            frequency: {
+              interval_unit: params.interval === 'ANNUAL' ? 'YEAR' : 'MONTH',
+              interval_count: 1,
+            },
+            tenure_type: 'REGULAR',
+            sequence: 1,
+            total_cycles: 0,
+            pricing_scheme: {
+              fixed_price: {
+                value,
+                currency_code: 'USD',
+              },
+            },
+          },
+        ],
+        payment_preferences: {
+          auto_bill_outstanding: true,
+          setup_fee_failure_action: 'CONTINUE',
+          payment_failure_threshold: 3,
+        },
+      },
+    });
+    if (!created.id) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'PayPal did not return a billing plan ID.');
+    }
+    return { id: created.id, status: created.status ?? 'ACTIVE' };
+  }
+
+  async createSubscriptionCheckout(params: {
+    planId: string;
+    customId: string;
+    customerEmail: string;
+    customerName?: string;
+    returnUrl: string;
+    cancelUrl: string;
+    brandName?: string;
+  }): Promise<{ id: string; url: string; status: string }> {
+    const parts = (params.customerName ?? 'CloudBase Customer').trim().split(/\s+/);
+    const givenName = parts[0] || 'CloudBase';
+    const surname = parts.slice(1).join(' ') || 'Customer';
+
+    const created = await this.request<{
+      id: string;
+      status: string;
+      links?: Array<{ href: string; rel: string }>;
+    }>('/v1/billing/subscriptions', {
+      method: 'POST',
+      body: {
+        plan_id: params.planId,
+        custom_id: params.customId,
+        subscriber: {
+          name: { given_name: givenName.slice(0, 140), surname: surname.slice(0, 140) },
+          email_address: params.customerEmail,
+        },
+        application_context: {
+          brand_name: params.brandName ?? 'CloudBase',
+          locale: 'en-US',
+          shipping_preference: 'NO_SHIPPING',
+          user_action: 'SUBSCRIBE_NOW',
+          payment_method: {
+            payer_selected: 'PAYPAL',
+            payee_preferred: 'IMMEDIATE_PAYMENT_REQUIRED',
+          },
+          return_url: params.returnUrl,
+          cancel_url: params.cancelUrl,
+        },
+      },
+    });
+
+    const approveLink = (created.links ?? []).find((l) => l.rel === 'approve')?.href;
+    if (!created.id || !approveLink) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'PayPal did not return a hosted approval URL.');
+    }
+    return { id: created.id, url: approveLink, status: created.status ?? 'APPROVAL_PENDING' };
+  }
+
+  async getSubscription(subscriptionId: string): Promise<PayPalSubscriptionDetails> {
+    const d = await this.request<Record<string, any>>(
+      `/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    );
+    const lastPay = d.billing_info?.last_payment;
+    const cycleExec = Array.isArray(d.billing_info?.cycle_executions) ? d.billing_info.cycle_executions[0] : null;
+    const lastAmount = lastPay?.amount?.value;
+    const currency = String(lastPay?.amount?.currency_code ?? 'USD').toUpperCase();
+    return {
+      id: String(d.id ?? subscriptionId),
+      status: String(d.status ?? 'UNKNOWN').toUpperCase(),
+      planId: typeof d.plan_id === 'string' ? d.plan_id : null,
+      customId: typeof d.custom_id === 'string' ? d.custom_id : null,
+      subscriberEmail: d.subscriber?.email_address ?? null,
+      amountCents: lastAmount !== undefined ? toUsdCents(lastAmount) : cycleExec?.total_price?.value ? toUsdCents(cycleExec.total_price.value) : null,
+      currency,
+      startTime: d.start_time ? new Date(d.start_time) : null,
+      nextBillingTime: d.billing_info?.next_billing_time ? new Date(d.billing_info.next_billing_time) : null,
+      lastPaymentId: typeof lastPay?.id === 'string' ? lastPay.id : null,
+      lastPaymentAmountCents: lastAmount !== undefined ? toUsdCents(lastAmount) : null,
+      lastPaymentTime: lastPay?.time ? new Date(lastPay.time) : null,
+    };
+  }
+
+  async cancelSubscription(subscriptionId: string, reason = 'Canceled by customer from CloudBase Billing'): Promise<void> {
+    await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/cancel`, {
+      method: 'POST',
+      body: { reason },
+    });
+  }
+
+  async activateSubscription(subscriptionId: string, reason = 'Resumed from CloudBase Billing'): Promise<void> {
+    await this.request(`/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/activate`, {
+      method: 'POST',
+      body: { reason },
+    });
+  }
+
+  /**
+   * Creates a PayPal Orders v2 USD checkout order for the embedded PCI-compliant Card Fields & PayPal Buttons UI.
+   */
+  async createOrder(params: {
+    amountCents: number;
+    description: string;
+    customId: string;
+  }): Promise<{ id: string; status: string }> {
+    const value = (params.amountCents / 100).toFixed(2);
+    const created = await this.request<{ id?: string; status?: string }>('/v2/checkout/orders', {
+      method: 'POST',
+      body: {
+        intent: 'CAPTURE',
+        purchase_units: [
+          {
+            custom_id: params.customId,
+            description: params.description.slice(0, 127),
+            amount: {
+              currency_code: 'USD',
+              value,
+            },
+          },
+        ],
+        application_context: {
+          brand_name: 'CloudBase',
+          shipping_preference: 'NO_SHIPPING',
+          user_action: 'PAY_NOW',
+        },
+      },
+    });
+    if (!created.id) {
+      throw new PayPalBillingError('PAYPAL_ERROR', 'PayPal did not return an order ID.');
+    }
+    return { id: created.id, status: String(created.status ?? 'CREATED') };
+  }
+
+  /**
+   * Captures an approved PayPal Orders v2 order server-side and returns verified USD capture metadata.
+   */
+  async captureOrder(orderId: string): Promise<{
+    orderId: string;
+    captureId: string;
+    status: string;
+    customId: string | null;
+    amountCents: number;
+    currency: string;
+    payerEmail: string | null;
+    cardBrand: string | null;
+    cardLastDigits: string | null;
+    paidAt: Date;
+  }> {
+    const res = await this.request<Record<string, any>>(
+      `/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
+      { method: 'POST', body: {} },
+    );
+    const unit = Array.isArray(res.purchase_units) ? res.purchase_units[0] : null;
+    const capture = Array.isArray(unit?.payments?.captures) ? unit.payments.captures[0] : null;
+    const status = String(capture?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
+    const amountObj = capture?.amount ?? unit?.amount ?? {};
+    const card = res.payment_source?.card;
+    return {
+      orderId: String(res.id ?? orderId),
+      captureId: String(capture?.id ?? res.id ?? orderId),
+      status,
+      customId: typeof capture?.custom_id === 'string' ? capture.custom_id : typeof unit?.custom_id === 'string' ? unit.custom_id : null,
+      amountCents: toUsdCents(amountObj.value),
+      currency: String(amountObj.currency_code ?? 'USD').toUpperCase(),
+      payerEmail: res.payer?.email_address ?? null,
+      cardBrand: card?.brand ?? null,
+      cardLastDigits: card?.last_digits ?? null,
+      paidAt: capture?.create_time ? new Date(capture.create_time) : new Date(),
+    };
+  }
+
+  async refundSale(params: { saleId: string; amountCents?: number; reason?: string }): Promise<{ id: string; amount: number; status: string }> {
+    // Try Orders v2 Capture refund first, falling back to Subscriptions v1 Sale refund
+    try {
+      const v2Body =
+        params.amountCents !== undefined
+          ? { amount: { value: (params.amountCents / 100).toFixed(2), currency_code: 'USD' }, note_to_payer: params.reason }
+          : params.reason
+            ? { note_to_payer: params.reason }
+            : {};
+      const v2Res = await this.request<{ id?: string; amount?: { value?: string }; status?: string }>(
+        `/v2/payments/captures/${encodeURIComponent(params.saleId)}/refund`,
+        { method: 'POST', body: v2Body },
+      );
+      return {
+        id: String(v2Res.id ?? `pp_ref_${params.saleId}`),
+        amount: v2Res.amount?.value ? toUsdCents(v2Res.amount.value) : (params.amountCents ?? 0),
+        status: String(v2Res.status ?? 'COMPLETED').toLowerCase(),
+      };
+    } catch {
+      const body =
+        params.amountCents !== undefined
+          ? { amount: { total: (params.amountCents / 100).toFixed(2), currency: 'USD' }, reason: params.reason }
+          : { reason: params.reason };
+      const res = await this.request<{ id?: string; amount?: { total?: string }; state?: string }>(
+        `/v1/payments/sale/${encodeURIComponent(params.saleId)}/refund`,
+        { method: 'POST', body },
+      );
+      return {
+        id: String(res.id ?? `pp_ref_${params.saleId}`),
+        amount: res.amount?.total ? toUsdCents(res.amount.total) : (params.amountCents ?? 0),
+        status: String(res.state ?? 'completed'),
+      };
+    }
+  }
+
+  async verifyWebhookSignature(headers: PayPalWebhookHeaders, webhookEvent: unknown): Promise<void> {
+    if (!this.webhookId) {
+      throw new PayPalBillingError(
+        'BILLING_UNCONFIGURED',
+        'PAYPAL_WEBHOOK_ID is not configured on this server.',
+        503,
+      );
+    }
+    if (
+      !headers.authAlgo ||
+      !headers.certUrl ||
+      !headers.transmissionId ||
+      !headers.transmissionSig ||
+      !headers.transmissionTime
+    ) {
+      throw new PayPalBillingError('INVALID_SIGNATURE', 'Missing required PayPal webhook signature headers.', 400);
+    }
+    const res = await this.request<{ verification_status?: string }>('/v1/notifications/verify-webhook-signature', {
+      method: 'POST',
+      body: {
+        auth_algo: headers.authAlgo,
+        cert_url: headers.certUrl,
+        transmission_id: headers.transmissionId,
+        transmission_sig: headers.transmissionSig,
+        transmission_time: headers.transmissionTime,
+        webhook_id: this.webhookId,
+        webhook_event: webhookEvent,
+      },
+    });
+    if (res.verification_status !== 'SUCCESS') {
+      throw new PayPalBillingError(
+        'INVALID_SIGNATURE',
+        `PayPal webhook signature verification failed (${res.verification_status ?? 'FAILURE'}).`,
+        400,
+      );
+    }
+  }
+}

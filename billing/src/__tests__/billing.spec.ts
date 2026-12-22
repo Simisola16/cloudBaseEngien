@@ -17,6 +17,9 @@ import {
   StripeBilling,
   FlutterwaveBilling,
   FlutterwaveBillingError,
+  PayPalBilling,
+  PayPalBillingError,
+  interpretPayPalEvent,
   buildCloudbaseTxRef,
   parseCloudbaseTxRef,
   interpretFlutterwaveEvent,
@@ -391,5 +394,241 @@ describe('FlutterwaveBilling (USD)', () => {
       data: { id: 551, customer: { email: 'user@example.com' } },
     });
     expect(canceled.type).toBe('SUBSCRIPTION_CANCELED');
+  });
+});
+
+describe('PayPalBilling (USD)', () => {
+  it('reports unconfigured honestly and refuses unconfigured operations', async () => {
+    const pp = new PayPalBilling({});
+    expect(pp.isConfigured).toBe(false);
+    expect(pp.isWebhookConfigured).toBe(false);
+    await expect(pp.getAccessToken()).rejects.toBeInstanceOf(PayPalBillingError);
+    await expect(pp.verifyWebhookSignature({}, {})).rejects.toBeInstanceOf(PayPalBillingError);
+  });
+
+  it('rejects missing or invalid PayPal webhook signatures cleanly', async () => {
+    const mockFetch = jest.fn(async (url: string) => {
+      if (url.endsWith('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok_mock', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.endsWith('/v1/notifications/verify-webhook-signature')) {
+        return new Response(JSON.stringify({ verification_status: 'FAILURE' }), { status: 200 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const pp = new PayPalBilling({
+      clientId: 'cid_mock',
+      clientSecret: 'sec_mock',
+      webhookId: 'WH_MOCK_1',
+      mode: 'sandbox',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    await expect(pp.verifyWebhookSignature({}, { id: 'evt_1' })).rejects.toMatchObject({
+      code: 'INVALID_SIGNATURE',
+      statusCode: 400,
+    });
+
+    await expect(
+      pp.verifyWebhookSignature(
+        {
+          authAlgo: 'SHA256withRSA',
+          certUrl: 'https://api.sandbox.paypal.com/cert.pem',
+          transmissionId: 'tx_1',
+          transmissionSig: 'bad_sig',
+          transmissionTime: '2026-12-22T12:00:00Z',
+        },
+        { id: 'evt_1' },
+      ),
+    ).rejects.toMatchObject({ code: 'INVALID_SIGNATURE', statusCode: 400 });
+  });
+
+  it('authenticates, creates USD product/plan/subscription checkout, verifies, cancels, and refunds', async () => {
+    const calls: Array<{ url: string; method?: string; body?: any }> = [];
+    const mockFetch = jest.fn(async (url: string, init?: RequestInit) => {
+      const body = init?.body && typeof init.body === 'string' && init.body.startsWith('{') ? JSON.parse(init.body) : undefined;
+      calls.push({ url, method: init?.method, body });
+      if (url.endsWith('/v1/oauth2/token')) {
+        return new Response(JSON.stringify({ access_token: 'tok_live_mock', expires_in: 3600 }), { status: 200 });
+      }
+      if (url.includes('/v1/catalogs/products?')) {
+        return new Response(JSON.stringify({ products: [] }), { status: 200 });
+      }
+      if (url.endsWith('/v1/catalogs/products')) {
+        return new Response(JSON.stringify({ id: 'PROD-CLOUDBASE-1' }), { status: 201 });
+      }
+      if (url.endsWith('/v1/billing/plans')) {
+        return new Response(JSON.stringify({ id: 'P-CLOUDBASE-STARTER', status: 'ACTIVE' }), { status: 201 });
+      }
+      if (url.endsWith('/v1/billing/subscriptions')) {
+        return new Response(
+          JSON.stringify({
+            id: 'I-SUB-1001',
+            status: 'APPROVAL_PENDING',
+            links: [
+              { rel: 'approve', href: 'https://www.sandbox.paypal.com/webapps/billing/subscriptions?ba_token=BA-1001' },
+            ],
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith('/v1/billing/subscriptions/I-SUB-1001')) {
+        return new Response(
+          JSON.stringify({
+            id: 'I-SUB-1001',
+            status: 'ACTIVE',
+            plan_id: 'P-CLOUDBASE-STARTER',
+            custom_id: 'cb_org_1__starter__MONTHLY__n1',
+            subscriber: { email_address: 'owner@acme.dev' },
+            start_time: '2026-12-22T12:00:00Z',
+            billing_info: {
+              next_billing_time: '2027-01-22T12:00:00Z',
+              last_payment: { id: 'SALE-999', amount: { value: '29.00', currency_code: 'USD' }, time: '2026-12-22T12:00:00Z' },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith('/v1/billing/subscriptions/I-SUB-1001/cancel')) {
+        return new Response(null, { status: 204 });
+      }
+      if (url.endsWith('/v2/checkout/orders')) {
+        return new Response(JSON.stringify({ id: 'ORD-V2-1001', status: 'CREATED' }), { status: 201 });
+      }
+      if (url.endsWith('/v2/checkout/orders/ORD-V2-1001/capture')) {
+        return new Response(
+          JSON.stringify({
+            id: 'ORD-V2-1001',
+            status: 'COMPLETED',
+            payer: { email_address: 'owner@acme.dev' },
+            payment_source: { card: { brand: 'VISA', last_digits: '4242' } },
+            purchase_units: [
+              {
+                custom_id: 'cb_org_1__starter__MONTHLY__n1',
+                payments: {
+                  captures: [
+                    {
+                      id: 'CAP-V2-999',
+                      status: 'COMPLETED',
+                      custom_id: 'cb_org_1__starter__MONTHLY__n1',
+                      amount: { value: '29.00', currency_code: 'USD' },
+                      create_time: '2026-12-22T12:00:00Z',
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 201 },
+        );
+      }
+      if (url.endsWith('/v2/payments/captures/SALE-999/refund')) {
+        return new Response(JSON.stringify({ id: 'REF-999', amount: { value: '29.00' }, status: 'COMPLETED' }), { status: 201 });
+      }
+      if (url.endsWith('/v1/payments/sale/SALE-999/refund')) {
+        return new Response(JSON.stringify({ id: 'REF-999', amount: { total: '29.00' }, state: 'completed' }), { status: 201 });
+      }
+      return new Response('{}', { status: 404 });
+    });
+
+    const pp = new PayPalBilling({
+      clientId: 'cid_mock',
+      clientSecret: 'sec_mock',
+      webhookId: 'WH_MOCK_1',
+      mode: 'sandbox',
+      fetchImpl: mockFetch as unknown as typeof fetch,
+    });
+
+    const ord = await pp.createOrder({
+      amountCents: 2900,
+      description: 'CloudBase Starter Plan',
+      customId: 'cb_org_1__starter__MONTHLY__n1',
+    });
+    expect(ord.id).toBe('ORD-V2-1001');
+
+    const cap = await pp.captureOrder('ORD-V2-1001');
+    expect(cap.status).toBe('COMPLETED');
+    expect(cap.captureId).toBe('CAP-V2-999');
+    expect(cap.amountCents).toBe(2900);
+    expect(cap.cardBrand).toBe('VISA');
+    expect(cap.cardLastDigits).toBe('4242');
+
+    const prodId = await pp.ensureProduct({ name: 'CloudBase', description: 'Cloud DB' });
+    expect(prodId).toBe('PROD-CLOUDBASE-1');
+
+    const plan = await pp.createBillingPlan({
+      productId: prodId,
+      name: 'CloudBase Starter',
+      description: 'Starter plan',
+      amountCents: 2900,
+      interval: 'MONTHLY',
+    });
+    expect(plan.id).toBe('P-CLOUDBASE-STARTER');
+
+    const sub = await pp.createSubscriptionCheckout({
+      planId: plan.id,
+      customId: 'cb_org_1__starter__MONTHLY__n1',
+      customerEmail: 'owner@acme.dev',
+      customerName: 'Acme Owner',
+      returnUrl: 'https://cloudbase.example/dashboard/billing?provider=paypal&status=approved',
+      cancelUrl: 'https://cloudbase.example/dashboard/billing?provider=paypal&status=cancelled',
+    });
+    expect(sub.id).toBe('I-SUB-1001');
+    expect(sub.url).toContain('paypal.com/webapps/billing/subscriptions');
+
+    const details = await pp.getSubscription('I-SUB-1001');
+    expect(details.status).toBe('ACTIVE');
+    expect(details.lastPaymentAmountCents).toBe(2900);
+    expect(details.currency).toBe('USD');
+
+    await pp.cancelSubscription('I-SUB-1001');
+    const refund = await pp.refundSale({ saleId: 'SALE-999', amountCents: 2900 });
+    expect(refund.id).toBe('REF-999');
+    expect(refund.amount).toBe(2900);
+  });
+
+  it('interprets PayPal subscription activation, sale completion, cancellation, and refund webhooks', () => {
+    const act = interpretPayPalEvent({
+      id: 'WH-EVT-1',
+      event_type: 'BILLING.SUBSCRIPTION.ACTIVATED',
+      resource: { id: 'I-SUB-55', plan_id: 'P-1', custom_id: 'cb_org_7__growth__ANNUAL__abc' },
+    });
+    expect(act.type).toBe('SUBSCRIPTION_ACTIVATED');
+    if (act.type === 'SUBSCRIPTION_ACTIVATED') {
+      expect(act.organizationId).toBe('org_7');
+      expect(act.planCode).toBe('growth');
+      expect(act.interval).toBe('ANNUAL');
+    }
+
+    const sale = interpretPayPalEvent({
+      id: 'WH-EVT-2',
+      event_type: 'PAYMENT.SALE.COMPLETED',
+      resource: {
+        id: 'SALE-123',
+        billing_agreement_id: 'I-SUB-55',
+        custom: 'cb_org_7__growth__ANNUAL__abc',
+        amount: { total: '986.04', currency: 'USD' },
+      },
+    });
+    expect(sale.type).toBe('SALE_COMPLETED');
+    if (sale.type === 'SALE_COMPLETED') {
+      expect(sale.amountCents).toBe(98604);
+      expect(sale.currency).toBe('USD');
+    }
+
+    const canceled = interpretPayPalEvent({
+      id: 'WH-EVT-3',
+      event_type: 'BILLING.SUBSCRIPTION.CANCELLED',
+      resource: { id: 'I-SUB-55' },
+    });
+    expect(canceled.type).toBe('SUBSCRIPTION_CANCELED');
+
+    const refunded = interpretPayPalEvent({
+      id: 'WH-EVT-4',
+      event_type: 'PAYMENT.SALE.REFUNDED',
+      resource: { id: 'REF-1', sale_id: 'SALE-123', amount: { total: '29.00', currency: 'USD' } },
+    });
+    expect(refunded.type).toBe('SALE_REFUNDED');
   });
 });

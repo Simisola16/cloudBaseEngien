@@ -1,7 +1,7 @@
-import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, HttpCode, HttpStatus, Param, Post, Query, Req } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { buildPaginationMeta, normalizePagination } from '@cloudbase/shared';
-import { summarizeLedger, type FlutterwaveWebhookPayload } from '@cloudbase/billing';
+import { summarizeLedger, type FlutterwaveWebhookPayload, type PayPalWebhookPayload } from '@cloudbase/billing';
 import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext, type AuthedRequest } from '../common/auth.guard';
 import { PrismaService } from '../common/prisma.service';
 import { paginated } from '../common/envelope';
@@ -56,6 +56,72 @@ export class BillingController {
       this.prisma.billingLedgerEntry.findMany({ where }),
     ]);
     return paginated({ entries: rows, summary: summarizeLedger(all) }, buildPaginationMeta(p.page, p.pageSize, total));
+  }
+
+  @ApiBearerAuth()
+  @Post('paypal/orders')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async createPayPalOrder(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { planCode: string; interval?: 'MONTHLY' | 'ANNUAL' },
+    @Req() req: AuthedRequest,
+  ) {
+    return this.billingService.createPayPalOrder({
+      organizationId: auth.organizationId!,
+      actorId: auth.userId,
+      planCode: body?.planCode,
+      interval: body?.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+  }
+
+  @ApiBearerAuth()
+  @Post('paypal/orders/:orderId/capture')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async capturePayPalOrder(
+    @CurrentAuth() auth: AuthContext,
+    @Param('orderId') orderId: string,
+  ) {
+    return this.billingService.captureAndApplyPayPalOrder(auth.organizationId!, orderId);
+  }
+
+  @ApiBearerAuth()
+  @Post('paypal/verify')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async verifyPayPalSubscription(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { subscriptionId: string },
+  ) {
+    return this.billingService.verifyAndApplyPayPalSubscription(
+      auth.organizationId!,
+      body?.subscriptionId,
+    );
+  }
+
+  @Public()
+  @Post('webhooks/paypal')
+  @HttpCode(HttpStatus.OK)
+  async paypalWebhook(
+    @Body() body: PayPalWebhookPayload,
+    @Headers('paypal-auth-algo') authAlgo?: string,
+    @Headers('paypal-cert-url') certUrl?: string,
+    @Headers('paypal-transmission-id') transmissionId?: string,
+    @Headers('paypal-transmission-sig') transmissionSig?: string,
+    @Headers('paypal-transmission-time') transmissionTime?: string,
+  ) {
+    return this.billingService.processPayPalWebhook(body ?? {}, {
+      authAlgo,
+      certUrl,
+      transmissionId,
+      transmissionSig,
+      transmissionTime,
+    });
   }
 
   @ApiBearerAuth()

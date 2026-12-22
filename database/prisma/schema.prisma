@@ -469,6 +469,9 @@ model SubscriptionPlan {
   stripeAnnualPriceId       String?
   flutterwaveMonthlyPlanId  String?
   flutterwaveAnnualPlanId   String?
+  paypalProductId           String?
+  paypalMonthlyPlanId       String?
+  paypalAnnualPlanId        String?
   createdAt                 DateTime @default(now())
   updatedAt             DateTime @updatedAt
 
@@ -486,7 +489,7 @@ model Subscription {
   interval             BillingInterval    @default(MONTHLY)
   stripeSubscriptionId   String?            @unique
   stripeCustomerId       String?
-  paymentProvider        String             @default("FLUTTERWAVE")
+  paymentProvider        String             @default("PAYPAL")
   externalSubscriptionId String?            @unique
   currentPeriodStart     DateTime?
   currentPeriodEnd     DateTime?
@@ -940,7 +943,7 @@ model Payment {
   organizationId        String
   invoiceId             String?
   stripePaymentIntentId String?       @unique
-  paymentProvider       String        @default("FLUTTERWAVE")
+  paymentProvider       String        @default("PAYPAL")
   externalTransactionId String?       @unique
   txRef                 String?       @unique
   amountCents           Int

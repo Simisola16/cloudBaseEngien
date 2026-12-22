@@ -26,7 +26,12 @@ const envSchema = z.object({
   REFRESH_TOKEN_TTL_SECONDS: z.preprocess(empty, z.coerce.number().int().positive().default(2592000)),
   ENCRYPTION_MASTER_KEY: optionalString,
 
-  PAYMENT_PROVIDER: z.preprocess(empty, z.enum(['flutterwave', 'stripe']).default('flutterwave')),
+  PAYMENT_PROVIDER: z.preprocess(empty, z.enum(['paypal', 'flutterwave', 'stripe']).default('paypal')),
+
+  PAYPAL_CLIENT_ID: optionalString,
+  PAYPAL_CLIENT_SECRET: optionalString,
+  PAYPAL_WEBHOOK_ID: optionalString,
+  PAYPAL_MODE: z.preprocess(empty, z.enum(['sandbox', 'live']).default('sandbox')),
 
   FLUTTERWAVE_SECRET_KEY: optionalString,
   FLUTTERWAVE_PUBLIC_KEY: optionalString,
@@ -79,7 +84,8 @@ export interface CloudbaseConfig {
   accessTokenTtlSeconds: number;
   refreshTokenTtlSeconds: number;
   encryptionMasterKey: string;
-  paymentProvider: 'flutterwave' | 'stripe';
+  paymentProvider: 'paypal' | 'flutterwave' | 'stripe';
+  paypal: { clientId?: string; clientSecret?: string; webhookId?: string; mode: 'sandbox' | 'live' };
   flutterwave: { secretKey?: string; publicKey?: string; encryptionKey?: string; webhookSecretHash?: string };
   stripe: { secretKey?: string; publishableKey?: string; webhookSecret?: string };
   atlas: { clientId?: string; clientSecret?: string };
@@ -91,7 +97,10 @@ export interface CloudbaseConfig {
   logLevel: string;
   /** Diagnostic flags. "Configured" means credentials are present, NOT that they were verified live. */
   flags: {
-    paymentProvider: 'flutterwave' | 'stripe';
+    paymentProvider: 'paypal' | 'flutterwave' | 'stripe';
+    paypalMode: 'sandbox' | 'live';
+    isPayPalConfigured: boolean;
+    isPayPalWebhookConfigured: boolean;
     isFlutterwaveConfigured: boolean;
     isFlutterwaveWebhookConfigured: boolean;
     isStripeConfigured: boolean;
@@ -165,6 +174,12 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     refreshTokenTtlSeconds: e.REFRESH_TOKEN_TTL_SECONDS,
     encryptionMasterKey: e.ENCRYPTION_MASTER_KEY as string,
     paymentProvider: e.PAYMENT_PROVIDER,
+    paypal: {
+      clientId: e.PAYPAL_CLIENT_ID,
+      clientSecret: e.PAYPAL_CLIENT_SECRET,
+      webhookId: e.PAYPAL_WEBHOOK_ID,
+      mode: e.PAYPAL_MODE,
+    },
     flutterwave: {
       secretKey: e.FLUTTERWAVE_SECRET_KEY,
       publicKey: e.FLUTTERWAVE_PUBLIC_KEY,
@@ -190,6 +205,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     logLevel: e.LOG_LEVEL,
     flags: {
       paymentProvider: e.PAYMENT_PROVIDER,
+      paypalMode: e.PAYPAL_MODE,
+      isPayPalConfigured: Boolean(e.PAYPAL_CLIENT_ID && e.PAYPAL_CLIENT_SECRET),
+      isPayPalWebhookConfigured: Boolean(e.PAYPAL_CLIENT_ID && e.PAYPAL_CLIENT_SECRET && e.PAYPAL_WEBHOOK_ID),
       isFlutterwaveConfigured: Boolean(e.FLUTTERWAVE_SECRET_KEY),
       isFlutterwaveWebhookConfigured: Boolean(e.FLUTTERWAVE_SECRET_KEY && e.FLUTTERWAVE_WEBHOOK_SECRET_HASH),
       isStripeConfigured: Boolean(e.STRIPE_SECRET_KEY),

@@ -98,14 +98,22 @@ export class SubscriptionsController {
 
     const provider = this.appConfig.config.paymentProvider;
     const billingConfigured =
-      provider === 'flutterwave' ? this.appConfig.flutterwave.isConfigured : this.appConfig.stripe.isConfigured;
+      provider === 'paypal'
+        ? this.appConfig.paypal.isConfigured
+        : provider === 'flutterwave'
+          ? this.appConfig.flutterwave.isConfigured
+          : this.appConfig.stripe.isConfigured;
     const webhookConfigured =
-      provider === 'flutterwave'
-        ? this.appConfig.flutterwave.isWebhookConfigured
-        : this.appConfig.config.flags.isStripeWebhookConfigured;
+      provider === 'paypal'
+        ? this.appConfig.paypal.isWebhookConfigured
+        : provider === 'flutterwave'
+          ? this.appConfig.flutterwave.isWebhookConfigured
+          : this.appConfig.config.flags.isStripeWebhookConfigured;
 
     return {
       paymentProvider: provider,
+      paypalMode: provider === 'paypal' ? this.appConfig.paypal.mode : undefined,
+      paypalClientId: provider === 'paypal' ? this.appConfig.paypal.clientIdValue : undefined,
       billingConfigured,
       webhookConfigured,
       subscription: subscription
@@ -150,6 +158,80 @@ export class SubscriptionsController {
     if (!org) throw new AppError('NOT_FOUND', 'Organization not found.', HttpStatus.NOT_FOUND);
 
     const webUrl = this.appConfig.config.webPublicUrl;
+
+    if (this.appConfig.config.paymentProvider === 'paypal') {
+      const priced = priceForInterval(
+        {
+          monthlyPriceCents: plan.monthlyPriceCents,
+          annualDiscountPercent: Number(plan.annualDiscountPercent),
+          isCustomPricing: false,
+        },
+        interval,
+      );
+      const amountCents = priced.amountCents ?? plan.monthlyPriceCents;
+
+      let paypalProductId = plan.paypalProductId;
+      if (!paypalProductId) {
+        paypalProductId = await this.appConfig.paypal.ensureProduct({
+          name: 'CloudBase Cloud Database Infrastructure',
+          description: 'Managed multi-provider cloud database and backend infrastructure subscriptions.',
+        });
+        await this.prisma.subscriptionPlan.update({
+          where: { id: plan.id },
+          data: { paypalProductId },
+        });
+      }
+
+      let paypalPlanId = interval === 'ANNUAL' ? plan.paypalAnnualPlanId : plan.paypalMonthlyPlanId;
+      if (!paypalPlanId) {
+        const createdPlan = await this.appConfig.paypal.createBillingPlan({
+          productId: paypalProductId,
+          name: `CloudBase ${plan.name} (${interval === 'ANNUAL' ? 'Annual' : 'Monthly'} USD)`,
+          description: plan.description ?? `CloudBase ${plan.name} plan billed in USD`,
+          amountCents,
+          interval,
+        });
+        paypalPlanId = createdPlan.id;
+        await this.prisma.subscriptionPlan.update({
+          where: { id: plan.id },
+          data:
+            interval === 'ANNUAL'
+              ? { paypalAnnualPlanId: paypalPlanId }
+              : { paypalMonthlyPlanId: paypalPlanId },
+        });
+      }
+
+      const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+      const customId = buildCloudbaseTxRef(org.id, plan.code, interval, nonce);
+      const checkout = await this.appConfig.paypal.createSubscriptionCheckout({
+        planId: paypalPlanId,
+        customId,
+        customerEmail: auth.email,
+        customerName: auth.name || org.name,
+        brandName: 'CloudBase',
+        returnUrl: `${webUrl}/dashboard/billing?provider=paypal&status=approved`,
+        cancelUrl: `${webUrl}/dashboard/billing?provider=paypal&status=cancelled`,
+      });
+
+      await this.audit.log({
+        actorId: auth.userId,
+        organizationId: org.id,
+        action: 'billing.checkout.created',
+        resourceType: 'SubscriptionPlan',
+        resourceId: plan.code,
+        metadata: {
+          provider: 'paypal',
+          mode: this.appConfig.paypal.mode,
+          interval,
+          paypalSubscriptionId: checkout.id,
+          amountCents,
+        },
+        ipAddress: req.ip,
+        requestId: req.requestId,
+      });
+
+      return { url: checkout.url, subscriptionId: checkout.id, txRef: customId, provider: 'paypal', mode: this.appConfig.paypal.mode };
+    }
 
     if (this.appConfig.config.paymentProvider === 'flutterwave') {
       const priced = priceForInterval(
@@ -273,6 +355,13 @@ export class SubscriptionsController {
   @RequireOrg()
   @RequirePermissions('billing:write')
   async createPortal(@CurrentAuth() auth: AuthContext) {
+    if (this.appConfig.config.paymentProvider === 'paypal') {
+      throw new AppError(
+        'CAPABILITY_UNSUPPORTED',
+        'PayPal subscriptions are managed directly inside CloudBase Billing (plan switches, cancellations, and USD invoices).',
+        HttpStatus.CONFLICT,
+      );
+    }
     if (this.appConfig.config.paymentProvider === 'flutterwave') {
       throw new AppError(
         'CAPABILITY_UNSUPPORTED',
@@ -322,7 +411,7 @@ export class SubscriptionsController {
     }
     const interval = body?.interval ?? (current.interval as 'MONTHLY' | 'ANNUAL');
 
-    if (this.appConfig.config.paymentProvider === 'flutterwave') {
+    if (this.appConfig.config.paymentProvider === 'paypal' || this.appConfig.config.paymentProvider === 'flutterwave') {
       const checkout = await this.createCheckout(auth, { planCode: target.code, interval }, req);
       return { kind, pending: true, requiresCheckout: true, url: checkout.url };
     }
@@ -368,7 +457,12 @@ export class SubscriptionsController {
       throw new AppError('CONFLICT', 'No active subscription to cancel.', HttpStatus.CONFLICT);
     }
     const atPeriodEnd = body?.atPeriodEnd !== false;
-    if (current.paymentProvider === 'FLUTTERWAVE' || this.appConfig.config.paymentProvider === 'flutterwave') {
+    if (current.paymentProvider === 'PAYPAL' || this.appConfig.config.paymentProvider === 'paypal') {
+      if (this.appConfig.paypal.isConfigured && current.externalSubscriptionId?.startsWith('pp_sub_')) {
+        const ppSubId = current.externalSubscriptionId.replace(/^pp_sub_/, '');
+        await this.appConfig.paypal.cancelSubscription(ppSubId).catch(() => {});
+      }
+    } else if (current.paymentProvider === 'FLUTTERWAVE' || this.appConfig.config.paymentProvider === 'flutterwave') {
       if (this.appConfig.flutterwave.isConfigured) {
         const flwSubId = await this.appConfig.flutterwave.findActiveSubscriptionByEmail(auth.email);
         if (flwSubId) {

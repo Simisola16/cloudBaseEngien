@@ -26,7 +26,11 @@ describe('Cloudbase Control Plane API (E2E)', () => {
     process.env.ENCRYPTION_MASTER_KEY = 'test-master-key-minimum-32-characters-long';
     process.env.STRIPE_SECRET_KEY = 'sk_test_cloudbase_e2e';
     process.env.STRIPE_WEBHOOK_SECRET = STRIPE_WEBHOOK_SECRET;
-    process.env.PAYMENT_PROVIDER = 'flutterwave';
+    process.env.PAYMENT_PROVIDER = 'paypal';
+    process.env.PAYPAL_MODE = 'sandbox';
+    process.env.PAYPAL_CLIENT_ID = 'paypal_test_client_id';
+    process.env.PAYPAL_CLIENT_SECRET = 'paypal_test_client_secret';
+    process.env.PAYPAL_WEBHOOK_ID = 'WH_PAYPAL_E2E_1';
     process.env.FLUTTERWAVE_SECRET_KEY = 'FLWSECK_TEST-cloudbase-e2e';
     process.env.FLUTTERWAVE_WEBHOOK_SECRET_HASH = FLUTTERWAVE_WEBHOOK_HASH;
 
@@ -543,7 +547,7 @@ describe('Cloudbase Control Plane API (E2E)', () => {
       .set('Authorization', `Bearer ${flwCustomer.token}`)
       .set('X-Organization-Id', flwCustomer.orgId)
       .expect(200);
-    expect(subRes.body.data.paymentProvider).toBe('flutterwave');
+    expect(subRes.body.data.paymentProvider).toBe('paypal');
     expect(subRes.body.data.subscription.status).toBe('ACTIVE');
     expect(subRes.body.data.subscription.plan.code).toBe('starter');
 
@@ -555,5 +559,62 @@ describe('Cloudbase Control Plane API (E2E)', () => {
     expect(invRes.body.data.length).toBeGreaterThanOrEqual(1);
     expect(invRes.body.data[0].amountPaidCents).toBe(2900);
     expect(invRes.body.data[0].currency).toBe('USD');
+  });
+
+  it('rejects unsigned PayPal webhooks and applies verified PayPal USD sales idempotently', async () => {
+    const ppCustomer = await registerAndLogin('pp-owner@example.com', 'PayPal Owner', 'PP Org');
+
+    const salePayload = {
+      id: 'WH-PP-E2E-1',
+      event_type: 'PAYMENT.SALE.COMPLETED',
+      resource: {
+        id: 'SALE-E2E-1',
+        billing_agreement_id: 'I-SUB-E2E-1',
+        custom: `cb_${ppCustomer.orgId}__starter__MONTHLY__pp1`,
+        amount: { total: '29.00', currency: 'USD' },
+      },
+    };
+
+    // Missing PayPal signature headers -> 400 INVALID_SIGNATURE
+    await request(app.getHttpServer())
+      .post('/v1/billing/webhooks/paypal')
+      .send(salePayload)
+      .expect(400);
+
+    // Verified PayPal webhook activates Starter USD subscription & creates PAID invoice
+    const verifySpy = jest.spyOn(configService.paypal, 'verifyWebhookSignature').mockResolvedValueOnce(undefined).mockResolvedValueOnce(undefined);
+    const ok = await request(app.getHttpServer())
+      .post('/v1/billing/webhooks/paypal')
+      .set('paypal-auth-algo', 'SHA256withRSA')
+      .set('paypal-cert-url', 'https://api.sandbox.paypal.com/cert')
+      .set('paypal-transmission-id', 'tx-1')
+      .set('paypal-transmission-sig', 'valid-sig')
+      .set('paypal-transmission-time', '2026-12-22T12:00:00Z')
+      .send(salePayload)
+      .expect(200);
+    expect(ok.body.data.received).toBe(true);
+    expect(ok.body.data.duplicate).toBe(false);
+
+    // Replay -> safely deduplicated
+    const dup = await request(app.getHttpServer())
+      .post('/v1/billing/webhooks/paypal')
+      .set('paypal-auth-algo', 'SHA256withRSA')
+      .set('paypal-cert-url', 'https://api.sandbox.paypal.com/cert')
+      .set('paypal-transmission-id', 'tx-1')
+      .set('paypal-transmission-sig', 'valid-sig')
+      .set('paypal-transmission-time', '2026-12-22T12:00:00Z')
+      .send(salePayload)
+      .expect(200);
+    expect(dup.body.data.duplicate).toBe(true);
+    verifySpy.mockRestore();
+
+    const subRes = await request(app.getHttpServer())
+      .get('/v1/billing/subscription')
+      .set('Authorization', `Bearer ${ppCustomer.token}`)
+      .set('X-Organization-Id', ppCustomer.orgId)
+      .expect(200);
+    expect(subRes.body.data.paymentProvider).toBe('paypal');
+    expect(subRes.body.data.subscription.status).toBe('ACTIVE');
+    expect(subRes.body.data.subscription.paymentProvider).toBe('PAYPAL');
   });
 });

@@ -1,6 +1,6 @@
 # CloudBase Engine (`cloudBaseEngien`)
 
-Control Plane REST API (`/v1`), BullMQ Background Worker, Prisma PostgreSQL Schema, Multi-Provider Adapters (MongoDB Atlas, Supabase, Amazon RDS, Cloudflare R2), Real-Time Client Location Telemetry (SSE), Trained AI Assistant, and Flutterwave USD Billing.
+Control Plane REST API (`/v1`), BullMQ Background Worker, Prisma PostgreSQL Schema, Multi-Provider Adapters (MongoDB Atlas, Supabase, Amazon RDS, Cloudflare R2), Real-Time Client Location Telemetry (SSE), Trained AI Assistant, and PayPal USD Billing.
 
 ## Deploy to Render (Blueprint)
 This repository includes a production `Dockerfile` and `render.yaml` Blueprint that provisions:
@@ -16,6 +16,6 @@ This repository includes a production `Dockerfile` and `render.yaml` Blueprint t
 - `API_PUBLIC_URL` (your Render URL, e.g. `https://cloudbase-api.onrender.com`)
 - `WEB_PUBLIC_URL` (your Vercel URL, e.g. `https://your-app.vercel.app`)
 - `CORS_ORIGIN` (your Vercel URL)
-- `PAYMENT_PROVIDER=flutterwave`
-- `FLUTTERWAVE_PUBLIC_KEY`, `FLUTTERWAVE_SECRET_KEY`, `FLUTTERWAVE_ENCRYPTION_KEY`, `FLUTTERWAVE_WEBHOOK_SECRET_HASH`
+- `PAYMENT_PROVIDER=paypal`
+- `PAYPAL_MODE` (`sandbox` or `live`), `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `PAYPAL_WEBHOOK_ID`
 - `SEED_SUPER_ADMIN_EMAIL`, `SEED_SUPER_ADMIN_PASSWORD` (used only on first empty DB bootstrap to create the initial Super Admin)

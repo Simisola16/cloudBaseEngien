@@ -2,7 +2,7 @@ import { ArgumentsHost, Catch, ExceptionFilter, HttpException, HttpStatus } from
 import type { Request, Response } from 'express';
 import { ZodError } from 'zod';
 import { ProviderError } from '@cloudbase/providers';
-import { BillingProviderUnconfiguredError, FlutterwaveBillingError, WebhookSignatureError } from '@cloudbase/billing';
+import { BillingProviderUnconfiguredError, FlutterwaveBillingError, PayPalBillingError, WebhookSignatureError } from '@cloudbase/billing';
 import { logger } from '../telemetry';
 
 export class AppError extends Error {
@@ -58,6 +58,10 @@ export class GlobalExceptionFilter implements ExceptionFilter {
       code = exception.code;
       message = exception.message;
     } else if (exception instanceof FlutterwaveBillingError) {
+      status = exception.statusCode;
+      code = exception.code;
+      message = exception.message;
+    } else if (exception instanceof PayPalBillingError) {
       status = exception.statusCode;
       code = exception.code;
       message = exception.message;

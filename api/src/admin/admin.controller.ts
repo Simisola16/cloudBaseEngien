@@ -703,6 +703,7 @@ export class AdminController {
     @Body() body: Record<string, unknown>,
     @Req() req: AuthedRequest,
   ) {
+    const priceChanged = body.monthlyPriceCents !== undefined || body.annualDiscountPercent !== undefined;
     const updated = await this.prisma.subscriptionPlan.update({
       where: { code },
       data: {
@@ -710,6 +711,14 @@ export class AdminController {
         ...(body.description !== undefined ? { description: body.description as string | null } : {}),
         ...(body.monthlyPriceCents !== undefined ? { monthlyPriceCents: body.monthlyPriceCents as number | null } : {}),
         ...(body.annualDiscountPercent !== undefined ? { annualDiscountPercent: Number(body.annualDiscountPercent) } : {}),
+        ...(priceChanged
+          ? {
+              paypalMonthlyPlanId: null,
+              paypalAnnualPlanId: null,
+              flutterwaveMonthlyPlanId: null,
+              flutterwaveAnnualPlanId: null,
+            }
+          : {}),
         ...(body.isActive !== undefined ? { isActive: Boolean(body.isActive) } : {}),
         ...(body.isPublic !== undefined ? { isPublic: Boolean(body.isPublic) } : {}),
         ...(body.entitlements !== undefined ? { entitlements: body.entitlements as never } : {}),
@@ -765,7 +774,38 @@ export class AdminController {
     }
 
     let refund: { id: string; amount: number; status?: string | null };
-    if (payment.externalTransactionId && payment.paymentProvider === 'FLUTTERWAVE') {
+    if (payment.externalTransactionId && payment.paymentProvider === 'PAYPAL') {
+      const saleId = payment.externalTransactionId.replace(/^pp_sale_/, '');
+      refund = await this.appConfig.paypal.refundSale({
+        saleId,
+        amountCents: body.amountCents,
+        reason: body.reason,
+      });
+      const refundedTotal = payment.refundedCents + (body.amountCents ?? payment.amountCents);
+      await this.prisma.payment.update({
+        where: { id: payment.id },
+        data: {
+          refundedCents: Math.min(payment.amountCents, refundedTotal),
+          status: refundedTotal >= payment.amountCents ? 'REFUNDED' : 'PARTIALLY_REFUNDED',
+        },
+      });
+      const key = ledgerKey('paypal-refund', refund.id);
+      await this.prisma.billingLedgerEntry.upsert({
+        where: { idempotencyKey: key },
+        update: {},
+        create: {
+          organizationId: payment.organizationId,
+          type: 'REFUND',
+          amountCents: -Math.abs(body.amountCents ?? payment.amountCents),
+          currency: payment.currency,
+          description: `PayPal refund ${refund.id}`,
+          referenceType: 'Payment',
+          referenceId: payment.id,
+          idempotencyKey: key,
+          isFinal: true,
+        },
+      });
+    } else if (payment.externalTransactionId && payment.paymentProvider === 'FLUTTERWAVE') {
       const txId = payment.externalTransactionId.replace(/^flw_tx_/, '');
       refund = await this.appConfig.flutterwave.createRefund({
         transactionId: txId,
