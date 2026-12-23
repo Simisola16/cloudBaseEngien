@@ -62,7 +62,7 @@ const envSchema = z.object({
   STORAGE_BUCKET: optionalString,
 
   EMAIL_PROVIDER_API_KEY: optionalString,
-  EMAIL_FROM: z.preprocess(empty, z.string().default('Database Orbit Billing <billing@databaseorbit.io>')),
+  EMAIL_FROM: z.preprocess(empty, z.string().default('Database Orbit Billing <billing@databaseorbit.com>')),
   SMTP_HOST: optionalString,
   SMTP_PORT: z.preprocess(empty, z.coerce.number().int().positive().default(587)),
   SMTP_USER: optionalString,
@@ -182,7 +182,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     port: e.PORT,
     apiPublicUrl: e.API_PUBLIC_URL,
     webPublicUrl: e.WEB_PUBLIC_URL,
-    corsOrigins: e.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+    corsOrigins: Array.from(
+      new Set([
+        ...e.CORS_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean),
+        ...(e.APP_ENV === 'production'
+          ? ['https://databaseorbit.com', 'https://www.databaseorbit.com']
+          : []),
+      ]),
+    ),
     databaseUrl: e.DATABASE_URL as string,
     redisUrl: e.REDIS_URL,
     authSecret: e.AUTH_SECRET as string,

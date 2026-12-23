@@ -34,7 +34,7 @@ services:
       - key: EMAIL_PROVIDER_API_KEY
         sync: false
       - key: EMAIL_FROM
-        value: CloudBase Billing <billing@cloudbase.io>
+        value: Database Orbit Billing <billing@databaseorbit.com>
       - key: SMTP_HOST
         sync: false
       - key: SMTP_PORT

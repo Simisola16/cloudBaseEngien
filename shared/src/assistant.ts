@@ -77,7 +77,7 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     codeSnippet: {
       label: 'Provision MongoDB Atlas Cluster (cURL)',
       language: 'bash',
-      code: `curl -X POST https://api.databaseorbit.example/v1/databases \\
+      code: `curl -X POST https://api.databaseorbit.com/v1/databases \\
   -H "Content-Type: application/json" \\
   -H "X-API-Key: $CLOUDBASE_API_KEY" \\
   -H "Idempotency-Key: deploy-orders-01" \\
@@ -99,7 +99,7 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     codeSnippet: {
       label: 'Provision Supabase PostgreSQL Project',
       language: 'typescript',
-      code: `const res = await fetch("https://api.databaseorbit.example/v1/databases", {
+      code: `const res = await fetch("https://api.databaseorbit.com/v1/databases", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
@@ -144,7 +144,7 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     codeSnippet: {
       label: 'Generate Presigned Upload URL',
       language: 'javascript',
-      code: `const res = await fetch("https://api.databaseorbit.example/v1/storage/buckets/BUCKET_ID/upload-url", {
+      code: `const res = await fetch("https://api.databaseorbit.com/v1/storage/buckets/BUCKET_ID/upload-url", {
   method: "POST",
   headers: { "Content-Type": "application/json", "X-API-Key": process.env.CLOUDBASE_API_KEY },
   body: JSON.stringify({ key: "uploads/invoice.pdf", contentType: "application/pdf" }),
@@ -215,7 +215,7 @@ const { data } = await res.json(); // PUT file directly to data.url`,
       label: 'Connect with Node.js (MongoDB / Postgres)',
       language: 'javascript',
       code: `// Fetch connection metadata via Database Orbit API
-const { data } = await fetch("https://api.databaseorbit.example/v1/databases/DB_ID/connection", {
+const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/connection", {
   headers: { "X-API-Key": process.env.CLOUDBASE_API_KEY }
 }).then(r => r.json());
 // Combine data.host / data.uri with your secret-managed DB password`,
