@@ -386,10 +386,13 @@ export class PayPalBilling {
       if (res.status === 401) {
         this.cachedToken = undefined;
       }
-      const detail = Array.isArray(json.details) && json.details[0]?.description ? `: ${json.details[0].description}` : '';
+      const firstDetail = Array.isArray(json.details) ? json.details[0] : null;
+      const detailText = firstDetail?.description
+        ? `: ${firstDetail.description}${firstDetail.field ? ` (${firstDetail.field})` : ''}`
+        : '';
       throw new PayPalBillingError(
         'PAYPAL_ERROR',
-        `${json.message || json.error_description || `PayPal API failed with HTTP ${res.status}`}${detail}`,
+        `${json.message || json.error_description || `PayPal API failed with HTTP ${res.status}`}${detailText}`,
         res.status === 401 ? 502 : res.status >= 400 && res.status < 500 ? res.status : 502,
       );
     }
@@ -682,7 +685,8 @@ export class PayPalBilling {
     };
 
     const withVaultBody = {
-      ...baseBody,
+      intent: 'AUTHORIZE',
+      purchase_units: baseBody.purchase_units,
       payment_source: {
         card: {
           stored_credential: {
@@ -691,6 +695,9 @@ export class PayPalBilling {
             usage: 'FIRST',
           },
           attributes: {
+            verification: {
+              method: 'SCA_WHEN_REQUIRED',
+            },
             vault: {
               store_in_vault: 'ON_SUCCESS',
             },
@@ -915,7 +922,8 @@ export class PayPalBilling {
 
     const shouldVault = params.vaultForRecurring !== false;
     const vaultBody = {
-      ...baseBody,
+      intent: 'CAPTURE',
+      purchase_units: baseBody.purchase_units,
       payment_source: {
         card: {
           stored_credential: {
@@ -924,6 +932,9 @@ export class PayPalBilling {
             usage: 'FIRST',
           },
           attributes: {
+            verification: {
+              method: 'SCA_WHEN_REQUIRED',
+            },
             vault: {
               store_in_vault: 'ON_SUCCESS',
             },

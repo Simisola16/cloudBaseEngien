@@ -930,24 +930,13 @@ export class BillingService {
   }
 
   /**
-   * Initializes PCI-compliant card addition:
-   * - Uses PayPal Vault v3 setup token ($0 tokenization) when enabled on the merchant account.
-   * - Falls back cleanly to a $1.00 AUTHORIZE verification order that is IMMEDIATELY VOIDED ($0.00 settled).
+   * Initializes PCI-compliant card verification & vaulting via Orders v2 AUTHORIZE ($1.00)
+   * with inline store_in_vault: ON_SUCCESS + SCA_WHEN_REQUIRED.
+   * On approval, the card is vaulted (returning vault_id + Visa/Mastercard network_transaction_reference)
+   * and the $1.00 authorization is IMMEDIATELY VOIDED ($0.00 settled).
    */
   async initAddPaymentMethod(organizationId: string, actorId: string, options?: { forButtons?: boolean }) {
     const reqId = `cb-pm-${organizationId.slice(-8)}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
-    if (!options?.forButtons) {
-      const vaultToken = await this.appConfig.paypal.tryCreateVaultSetupToken(reqId);
-      if (vaultToken) {
-        return {
-          mode: 'VAULT_V3' as const,
-          setupTokenId: vaultToken.id,
-          orderId: null,
-          verificationNotice: 'Your card is verified and tokenized with $0.00 charged for automatic recurring billing.',
-        };
-      }
-    }
-
     const customId = `cb_verify_${organizationId}_${Date.now().toString(36)}`;
     const order = await this.appConfig.paypal.createCardVerificationOrder(customId, reqId, {
       includeVaultAttributes: !options?.forButtons,
@@ -966,7 +955,7 @@ export class BillingService {
       setupTokenId: null,
       orderId: order.id,
       verificationNotice:
-        'A temporary $1.00 bank authorization verifies your card and is voided immediately ($0.00 is settled).',
+        'A temporary $1.00 bank authorization verifies and saves your card, then is voided immediately ($0.00 settled).',
     };
   }
 
