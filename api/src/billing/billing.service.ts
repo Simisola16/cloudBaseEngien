@@ -1128,19 +1128,52 @@ export class BillingService {
     const customId = buildCloudbaseTxRef(params.organizationId, plan.code, params.interval, nonce);
     const idempotencyKey = `cb-saved-${params.organizationId.slice(-8)}-${plan.code}-${nonce}`;
 
+    const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
     const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
       vaultTokenId: pm.vaultTokenId,
       amountCents: priced.amountCents,
       description: `Database Orbit ${plan.name} (${params.interval} USD)`,
       customId,
       idempotencyKey,
-      isSubsequentRenewal: false,
+      isSubsequentRenewal: true,
+      returnUrl: `${webUrl}/dashboard/billing?provider=paypal_order&status=approved`,
+      cancelUrl: `${webUrl}/dashboard/billing?provider=paypal_order&status=cancelled`,
       previousNetworkTransaction: pm.networkTxId
         ? { id: pm.networkTxId, network: pm.networkTxNetwork, date: pm.networkTxDate }
         : undefined,
     });
+    if (charged.status === 'PAYER_ACTION_REQUIRED') {
+      if (charged.payerActionUrl) {
+        return {
+          verified: false,
+          requiresAction: true,
+          orderId: charged.orderId,
+          payerActionUrl: charged.payerActionUrl,
+          amountCents: priced.amountCents,
+          currency: 'USD',
+        };
+      }
+      throw new AppError(
+        'PAYMENT_REQUIRED',
+        'Your card issuer requires 3D Secure verification for this payment. Click "Use New Card" above to complete verification.',
+        HttpStatus.PAYMENT_REQUIRED,
+      );
+    }
     if (charged.status !== 'COMPLETED') {
       throw new AppError('PAYMENT_REQUIRED', `Card payment was declined (status: ${charged.status}).`, HttpStatus.PAYMENT_REQUIRED);
+    }
+
+    if (charged.networkTxId && !pm.networkTxId) {
+      await this.prisma.paymentMethod
+        .update({
+          where: { id: pm.id },
+          data: {
+            networkTxId: charged.networkTxId,
+            networkTxNetwork: charged.networkTxNetwork ?? pm.networkTxNetwork,
+            networkTxDate: charged.networkTxDate ?? pm.networkTxDate,
+          },
+        })
+        .catch(() => {});
     }
 
     const result = await this.applyVerifiedPayPalSale({

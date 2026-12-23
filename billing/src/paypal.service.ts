@@ -804,20 +804,26 @@ export class PayPalBilling {
     customId: string;
     idempotencyKey: string;
     isSubsequentRenewal?: boolean;
+    returnUrl?: string;
+    cancelUrl?: string;
     previousNetworkTransaction?: { id?: string | null; network?: string | null; date?: string | null };
   }): Promise<{
     orderId: string;
     captureId: string;
     status: string;
+    payerActionUrl?: string | null;
     amountCents: number;
     currency: string;
     cardBrand: string | null;
     cardLastDigits: string | null;
+    networkTxId?: string | null;
+    networkTxNetwork?: string | null;
+    networkTxDate?: string | null;
     paidAt: Date;
   }> {
     const value = (params.amountCents / 100).toFixed(2);
     const prevNet =
-      params.isSubsequentRenewal && params.previousNetworkTransaction?.id && params.previousNetworkTransaction?.network
+      params.previousNetworkTransaction?.id && params.previousNetworkTransaction?.network
         ? {
             id: params.previousNetworkTransaction.id,
             network: params.previousNetworkTransaction.network,
@@ -825,9 +831,10 @@ export class PayPalBilling {
           }
         : undefined;
 
+    const useMerchantInitiated = params.isSubsequentRenewal !== false;
     const cardSource: Record<string, unknown> = {
       vault_id: params.vaultTokenId,
-      stored_credential: params.isSubsequentRenewal
+      stored_credential: useMerchantInitiated
         ? {
             payment_initiator: 'MERCHANT',
             payment_type: 'RECURRING',
@@ -838,7 +845,16 @@ export class PayPalBilling {
             payment_initiator: 'CUSTOMER',
             payment_type: 'RECURRING',
             usage: 'SUBSEQUENT',
+            ...(prevNet ? { previous_network_transaction_reference: prevNet } : {}),
           },
+      ...(params.returnUrl && params.cancelUrl
+        ? {
+            experience_context: {
+              return_url: params.returnUrl,
+              cancel_url: params.cancelUrl,
+            },
+          }
+        : {}),
     };
 
     let res = await this.request<Record<string, any>>('/v2/checkout/orders', {
@@ -875,14 +891,21 @@ export class PayPalBilling {
     const status = String(capture?.status ?? res.status ?? 'UNKNOWN').toUpperCase();
     const amountObj = capture?.amount ?? unit?.amount ?? {};
     const card = res.payment_source?.card;
+    const netRef = capture?.network_transaction_reference ?? {};
+    const links = Array.isArray(res.links) ? (res.links as Array<{ rel?: string; href?: string }>) : [];
+    const payerActionUrl = links.find((l) => l.rel === 'payer-action' || l.rel === 'approve')?.href ?? null;
     return {
       orderId: String(res.id ?? params.idempotencyKey),
       captureId: String(capture?.id ?? res.id ?? params.idempotencyKey),
       status,
+      payerActionUrl,
       amountCents: toUsdCents(amountObj.value) || params.amountCents,
       currency: String(amountObj.currency_code ?? 'USD').toUpperCase(),
       cardBrand: card?.brand ?? null,
       cardLastDigits: card?.last_digits ?? null,
+      networkTxId: typeof netRef.id === 'string' ? netRef.id : null,
+      networkTxNetwork: typeof netRef.network === 'string' ? netRef.network : null,
+      networkTxDate: typeof netRef.date === 'string' ? netRef.date : null,
       paidAt: capture?.create_time ? new Date(capture.create_time) : new Date(),
     };
   }
