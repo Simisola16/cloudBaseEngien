@@ -66,8 +66,8 @@ async function bootstrap() {
   const document = SwaggerModule.createDocument(app, swaggerConfig);
   SwaggerModule.setup('docs', app, document);
 
-  await app.listen(config.port);
-  logger.info({ port: config.port, env: config.env }, 'Cloudbase API listening');
+  await app.listen(config.port, '0.0.0.0');
+  logger.info({ port: config.port, host: '0.0.0.0', env: config.env }, 'Database Orbit API listening');
 
   const shutdown = async () => {
     logger.info('Shutting down Cloudbase API');
