@@ -85,6 +85,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.micro', estimatedMonthlyCostCents: 1300, storageGb: 20 },
@@ -110,6 +113,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 25, transferPerGbCents: 8, extraInstanceCents: 1500 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M20', estimatedMonthlyCostCents: 14000, storageGb: 20 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'small', estimatedMonthlyCostCents: 1500, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.small', estimatedMonthlyCostCents: 2600, storageGb: 50 },
@@ -135,6 +141,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 20, transferPerGbCents: 7, extraInstanceCents: 1500 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M30', estimatedMonthlyCostCents: 38000, storageGb: 40 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'medium', estimatedMonthlyCostCents: 6000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.large', estimatedMonthlyCostCents: 14000, storageGb: 100 },
@@ -160,6 +169,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 15, transferPerGbCents: 6, extraInstanceCents: 1200 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M40', estimatedMonthlyCostCents: 76000, storageGb: 80 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'large', estimatedMonthlyCostCents: 11000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.xlarge', estimatedMonthlyCostCents: 28000, storageGb: 200 },
@@ -214,6 +226,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
     ],
@@ -246,6 +261,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
+      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
+      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
+      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
     ],
@@ -267,21 +285,30 @@ async function seedPlans(): Promise<void> {
       overageRates: plan.overageRates as never,
       providerMappings: plan.providerMappings as never,
     };
-    // Existing plans keep admin-edited pricing: only create when missing (or refresh legacy Auto-Pay copy).
+    // Existing plans keep admin-edited pricing: only create when missing, and backfill Database Mart VPS mappings.
     const existing = await prisma.subscriptionPlan.findUnique({ where: { code: plan.code } });
     if (!existing) {
       await prisma.subscriptionPlan.create({
         data: { code: plan.code, annualDiscountPercent: plan.isCustomPricing || plan.dailyPriceCents || plan.weeklyPriceCents ? 0 : 17, ...data },
       });
-    } else if (/auto-?pay/i.test(existing.name)) {
-      await prisma.subscriptionPlan.update({
-        where: { id: existing.id },
-        data: {
-          name: plan.name,
-          description: plan.description,
-          entitlements: plan.entitlements as never,
-        },
-      });
+    } else {
+      const existingMappings = (existing.providerMappings as unknown as ProviderPlanMapping[]) ?? [];
+      const hasDmvps = existingMappings.some((m) => m.providerCode === ProviderCode.DATABASEMART_VPS);
+      const dmvpsDefaults = plan.providerMappings.filter((m) => m.providerCode === ProviderCode.DATABASEMART_VPS);
+      const needsCopyRefresh = /auto-?pay/i.test(existing.name);
+      if (needsCopyRefresh || (!hasDmvps && dmvpsDefaults.length > 0)) {
+        await prisma.subscriptionPlan.update({
+          where: { id: existing.id },
+          data: {
+            ...(needsCopyRefresh
+              ? { name: plan.name, description: plan.description, entitlements: plan.entitlements as never }
+              : {}),
+            ...(!hasDmvps && dmvpsDefaults.length > 0
+              ? { providerMappings: [...dmvpsDefaults, ...existingMappings] as never }
+              : {}),
+          },
+        });
+      }
     }
   }
 }
@@ -290,9 +317,9 @@ const PRODUCT_SEEDS = [
   {
     code: 'database',
     name: 'Database Orbit Managed Databases',
-    tagline: 'Managed database infrastructure across supported providers.',
+    tagline: 'Managed PostgreSQL, MySQL and MongoDB databases on Database Mart VPS infrastructure.',
     sortOrder: 1,
-    providerCodes: ['mongodb-atlas', 'supabase', 'aws-rds'],
+    providerCodes: ['databasemart-vps', 'mongodb-atlas', 'supabase', 'aws-rds'],
     features: [
       ['Database provisioning', null],
       ['Database instance management', null],
@@ -307,9 +334,9 @@ const PRODUCT_SEEDS = [
   {
     code: 'mongodb',
     name: 'Database Orbit MongoDB',
-    tagline: 'Managed MongoDB clusters through MongoDB Atlas.',
+    tagline: 'Managed MongoDB 7 deployments on dedicated Database Mart VPS nodes.',
     sortOrder: 2,
-    providerCodes: ['mongodb-atlas'],
+    providerCodes: ['databasemart-vps', 'mongodb-atlas'],
     features: [
       ['Cluster provisioning', null],
       ['Cluster configuration', 'supportsUpdate'],
@@ -324,9 +351,9 @@ const PRODUCT_SEEDS = [
   {
     code: 'postgresql',
     name: 'Database Orbit PostgreSQL',
-    tagline: 'Managed PostgreSQL through supported providers, initially Supabase.',
+    tagline: 'Managed PostgreSQL 16 and MySQL 8.0 on dedicated Database Mart VPS nodes.',
     sortOrder: 3,
-    providerCodes: ['supabase', 'aws-rds'],
+    providerCodes: ['databasemart-vps', 'supabase', 'aws-rds'],
     features: [
       ['PostgreSQL project provisioning', null],
       ['Database access management', null],
@@ -339,9 +366,9 @@ const PRODUCT_SEEDS = [
   {
     code: 'backend',
     name: 'Database Orbit Backend',
-    tagline: 'Backend infrastructure through supported integrations.',
+    tagline: 'Managed backend database infrastructure on Database Mart VPS and supported integrations.',
     sortOrder: 4,
-    providerCodes: ['supabase'],
+    providerCodes: ['databasemart-vps', 'supabase'],
     features: [
       ['Database services', null],
       ['Authentication integration', 'supportsAuthIntegration'],
@@ -372,7 +399,7 @@ const PRODUCT_SEEDS = [
     name: 'Database Orbit Enterprise',
     tagline: 'Enterprise infrastructure management.',
     sortOrder: 6,
-    providerCodes: ['mongodb-atlas', 'supabase', 'aws-rds', 'cloudflare-r2'],
+    providerCodes: ['databasemart-vps', 'mongodb-atlas', 'supabase', 'aws-rds', 'cloudflare-r2'],
     features: [
       ['Multiple infrastructure deployments', null],
       ['Organization management', null],
@@ -414,6 +441,30 @@ interface ProviderSeed {
 }
 
 const PROVIDER_SEEDS: ProviderSeed[] = [
+  {
+    code: ProviderCode.DATABASEMART_VPS,
+    name: 'Database Mart VPS',
+    kind: 'DATABASE',
+    supportedProducts: ['database', 'mongodb', 'postgresql', 'backend', 'enterprise'],
+    regions: [
+      ['us-central', 'US Central (Dallas, TX)', 'us-central'],
+      ['us-east', 'US East (New York)', 'us-east'],
+      ['us-west', 'US West (Los Angeles)', 'us-west'],
+      ['eu-west', 'EU West (London)', 'eu-west'],
+    ],
+    capabilities: {
+      supportsCreate: [true, 'Provisions isolated PostgreSQL 16, MySQL 8.0, and MongoDB 7 containers on your Database Mart Linux VPS.'],
+      supportsDelete: [true],
+      supportsUpdate: [true, 'Live CPU and memory quota resizing via Docker.'],
+      supportsMetrics: [true, 'Live CPU, memory, process count, and disk usage via Docker telemetry.'],
+      supportsManualBackup: [true, 'On-demand compressed pg_dump / mysqldump / mongodump archives.'],
+      supportsBackupRestore: [true, 'In-place restore from compressed snapshots.'],
+      supportsPointInTimeRecovery: [false, 'Scheduled/manual snapshots are supported; continuous WAL archiving is optional.'],
+      supportsDatabaseUsers: [true, 'Full database user creation and deletion across PostgreSQL, MySQL, and MongoDB.'],
+      supportsNetworkAccessRules: [false, 'Managed at the VPS firewall (UFW) level.'],
+      supportsCredentialRotation: [true, 'Live password rotation inside the database engine.'],
+    },
+  },
   {
     code: ProviderCode.MONGODB_ATLAS,
     name: 'MongoDB Atlas',
@@ -516,12 +567,29 @@ const PROVIDER_SEEDS: ProviderSeed[] = [
 
 async function seedProviders(): Promise<void> {
   for (const p of PROVIDER_SEEDS) {
+    const isPrimaryVps = p.code === ProviderCode.DATABASEMART_VPS;
     const provider = await prisma.provider.upsert({
       where: { code: p.code },
-      // Never touch isEnabled / healthStatus / credentials of an existing provider.
+      // Never touch healthStatus / credentials of an existing provider.
+      // Enable Database Mart VPS as the primary provider; keep unconfigured third-party DB providers disabled unless configured.
       update: { name: p.name, kind: p.kind, supportedProducts: p.supportedProducts },
-      create: { code: p.code, name: p.name, kind: p.kind, supportedProducts: p.supportedProducts, isEnabled: false, healthStatus: 'UNCONFIGURED' },
+      create: {
+        code: p.code,
+        name: p.name,
+        kind: p.kind,
+        supportedProducts: p.supportedProducts,
+        isEnabled: isPrimaryVps,
+        healthStatus: 'UNCONFIGURED',
+      },
     });
+    if (isPrimaryVps && !provider.isEnabled) {
+      await prisma.provider.update({ where: { id: provider.id }, data: { isEnabled: true } });
+    } else if (!isPrimaryVps && p.kind === 'DATABASE' && provider.isEnabled) {
+      const hasCreds = await prisma.providerCredential.count({ where: { providerId: provider.id, isActive: true } });
+      if (hasCreds === 0) {
+        await prisma.provider.update({ where: { id: provider.id }, data: { isEnabled: false } });
+      }
+    }
     for (const [code, displayName, providerRegionCode] of p.regions) {
       await prisma.providerRegion.upsert({
         where: { providerId_code: { providerId: provider.id, code } },

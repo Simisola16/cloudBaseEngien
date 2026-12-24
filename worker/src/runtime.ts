@@ -35,6 +35,19 @@ export async function resolveProviderCredentials(providerId: string, code: strin
     return cipher.decryptJson<CredentialPayload>(stored.encryptedPayload);
   }
   switch (code) {
+    case ProviderCode.DATABASEMART_VPS:
+      return workerConfig.databasemartVps.host &&
+        workerConfig.databasemartVps.username &&
+        (workerConfig.databasemartVps.password || workerConfig.databasemartVps.privateKey)
+        ? {
+            host: workerConfig.databasemartVps.host,
+            username: workerConfig.databasemartVps.username,
+            ...(workerConfig.databasemartVps.password ? { password: workerConfig.databasemartVps.password } : {}),
+            ...(workerConfig.databasemartVps.privateKey ? { privateKey: workerConfig.databasemartVps.privateKey } : {}),
+            ...(workerConfig.databasemartVps.sshPort ? { sshPort: workerConfig.databasemartVps.sshPort } : {}),
+            ...(workerConfig.databasemartVps.publicHost ? { publicHost: workerConfig.databasemartVps.publicHost } : {}),
+          }
+        : null;
     case ProviderCode.MONGODB_ATLAS:
       return workerConfig.atlas.clientId && workerConfig.atlas.clientSecret
         ? { clientId: workerConfig.atlas.clientId, clientSecret: workerConfig.atlas.clientSecret }

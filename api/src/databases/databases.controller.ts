@@ -261,15 +261,42 @@ export class DatabasesController {
     if (instance.providerResourceId) {
       const adapter = await this.runtime.getDatabaseAdapter(instance.provider);
       const regionRow = instance.provider.regions.find((r) => r.code === instance.region);
-      return adapter.getConnectionInfo(
-        {
-          resourceId: instance.providerResourceId,
-          projectId: instance.providerProjectId ?? undefined,
-          region: regionRow?.providerRegionCode,
-          engine: instance.engine as never,
-        },
-        { includePrivileged: wantPrivileged },
-      );
+      const cachedMeta = (instance.connectionMetadata ?? {}) as Record<string, unknown>;
+      const info = await adapter
+        .getConnectionInfo(
+          {
+            resourceId: instance.providerResourceId,
+            projectId: instance.providerProjectId ?? undefined,
+            region: regionRow?.providerRegionCode,
+            engine: instance.engine as never,
+          },
+          { includePrivileged: wantPrivileged },
+        )
+        .catch(() => ({
+          engine: instance.engine,
+          host: instance.host ?? undefined,
+          port: instance.port ?? undefined,
+          database: (cachedMeta.database as string | undefined) ?? undefined,
+          username: (cachedMeta.username as string | undefined) ?? undefined,
+          uri: (cachedMeta.uri as string | undefined) ?? undefined,
+          endpoints: (cachedMeta.endpoints as Record<string, string> | undefined) ?? {},
+          notes: (cachedMeta.notes as string[] | undefined) ?? [],
+        }));
+
+      if (wantPrivileged && instance.encryptedConnection) {
+        const secret = this.appConfig.cipher.decryptJson<{ adminUsername?: string; adminPassword?: string }>(
+          instance.encryptedConnection,
+        );
+        const username = info.username ?? secret.adminUsername;
+        const password = secret.adminPassword;
+        const uri =
+          info.uri && password
+            ? info.uri.replace('<PASSWORD>', encodeURIComponent(password))
+            : info.uri;
+        return { ...info, username, password, uri };
+      }
+
+      return info;
     }
     return {
       engine: instance.engine,
@@ -391,8 +418,11 @@ export class DatabasesController {
     if (!caps.supportsCredentialRotation) {
       throw new AppError('CAPABILITY_UNSUPPORTED', `${instance.provider.name} does not support credential rotation via API.`, HttpStatus.CONFLICT);
     }
-    const newPassword = `CbR!${randomToken(18)}4k`;
-    const targetUsername = body?.username?.trim() || 'cloudbase_admin';
+    const newPassword = `DoR!${randomToken(18)}4k`;
+    const existingSecret = instance.encryptedConnection
+      ? this.appConfig.cipher.decryptJson<{ adminUsername?: string; adminPassword?: string }>(instance.encryptedConnection)
+      : {};
+    const targetUsername = body?.username?.trim() || existingSecret.adminUsername || 'orbit_admin';
 
     if (body?.username) {
       const dbUser = await this.prisma.databaseUser.findFirst({
@@ -414,6 +444,16 @@ export class DatabasesController {
         data: { encryptedPassword: this.appConfig.cipher.encryptSecret(newPassword), lastRotatedAt: new Date() },
       });
     } else {
+      if (instance.providerResourceId) {
+        const adapter = await this.runtime.getDatabaseAdapter(instance.provider);
+        if (adapter.rotateDatabaseUserPassword) {
+          await adapter.rotateDatabaseUserPassword(
+            { resourceId: instance.providerResourceId, projectId: instance.providerProjectId ?? undefined },
+            targetUsername,
+            newPassword,
+          );
+        }
+      }
       await this.prisma.databaseInstance.update({
         where: { id: instance.id },
         data: {

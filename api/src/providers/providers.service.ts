@@ -20,7 +20,7 @@ export class ProvidersService {
       this.prisma.subscriptionPlan.findMany({ where: { isActive: true } }),
     ]);
 
-    return Promise.all(
+    const items = await Promise.all(
       providers.map(async (p) => {
         const availability = await this.runtime.computeAvailability(p);
         const caps = this.runtime.registry.has(p.code) ? this.runtime.registry.getCapabilities(p.code) : null;
@@ -50,6 +50,13 @@ export class ProvidersService {
         };
       }),
     );
+
+    return items.sort((a, b) => {
+      if (a.code === 'databasemart-vps') return -1;
+      if (b.code === 'databasemart-vps') return 1;
+      if (a.isEnabled !== b.isEnabled) return a.isEnabled ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
   }
 
   async getProvider(code: string) {

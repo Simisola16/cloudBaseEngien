@@ -21,6 +21,7 @@ import { paginated } from '../common/envelope';
 import { computePresenceStatus } from '../presence/presence.service';
 import { BillingService } from '../billing/billing.service';
 import { EmailService } from '../notifications/email.service';
+import { ProvisioningService } from '../provisioning/provisioning.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -35,6 +36,7 @@ export class AdminController {
     private readonly audit: AuditService,
     private readonly billingService: BillingService,
     private readonly emailService: EmailService,
+    private readonly provisioning: ProvisioningService,
   ) {}
 
   // ────────────────────────── Overview ──────────────────────────
@@ -412,6 +414,7 @@ export class AdminController {
       instanceId: job.instanceId ?? undefined,
       type: job.type,
     });
+    this.provisioning.triggerInlineIfEnabled(job.id);
     await this.audit.log({
       actorId: auth.userId,
       action: 'admin.job.retried',
@@ -432,7 +435,7 @@ export class AdminController {
       include: { regions: true, capabilities: true, _count: { select: { databaseInstances: true, storageBuckets: true } } },
       orderBy: { name: 'asc' },
     });
-    return Promise.all(
+    const enriched = await Promise.all(
       providers.map(async (p) => {
         const creds = await this.runtime.resolveCredentials(p.id, p.code);
         const def = this.runtime.registry.has(p.code) ? this.runtime.registry.getDefinition(p.code) : null;
@@ -446,6 +449,11 @@ export class AdminController {
         };
       }),
     );
+    return enriched.sort((a, b) => {
+      if (a.code === 'databasemart-vps') return -1;
+      if (b.code === 'databasemart-vps') return 1;
+      return a.name.localeCompare(b.name);
+    });
   }
 
   @Post('providers')
@@ -545,8 +553,27 @@ export class AdminController {
     if (!body?.credentials || typeof body.credentials !== 'object') {
       throw new AppError('VALIDATION_FAILED', 'Credentials payload is required.', HttpStatus.BAD_REQUEST);
     }
+    const cleaned: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(body.credentials)) {
+      if (typeof v === 'string') {
+        const trimmed = v.trim();
+        if (trimmed !== '') cleaned[k] = trimmed;
+      } else if (v !== undefined && v !== null) {
+        cleaned[k] = v;
+      }
+    }
+    if (this.runtime.registry.has(code)) {
+      const missing = this.runtime.registry.missingCredentialFields(code, cleaned);
+      if (missing.length > 0) {
+        throw new AppError(
+          'VALIDATION_FAILED',
+          `Missing required credential fields for ${provider.name}: ${missing.join(', ')}.`,
+          HttpStatus.BAD_REQUEST,
+        );
+      }
+    }
     const label = body.label?.trim() || 'default';
-    const encryptedPayload = this.appConfig.cipher.encryptJson(body.credentials);
+    const encryptedPayload = this.appConfig.cipher.encryptJson(cleaned);
 
     await this.prisma.providerCredential.upsert({
       where: { providerId_label: { providerId: provider.id, label } },
@@ -559,7 +586,7 @@ export class AdminController {
       action: 'admin.provider.credentials_updated',
       resourceType: 'Provider',
       resourceId: code,
-      metadata: { label, keys: Object.keys(body.credentials) },
+      metadata: { label, keys: Object.keys(cleaned) },
       ipAddress: req.ip,
       requestId: req.requestId,
     });

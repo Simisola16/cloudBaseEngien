@@ -10,15 +10,17 @@
     "test": "jest --config jest.config.js"
   },
   "dependencies": {
-    "@aws-sdk/client-rds": "^3.750.0",
     "@aws-sdk/client-cloudwatch": "^3.750.0",
+    "@aws-sdk/client-rds": "^3.750.0",
     "@aws-sdk/client-s3": "^3.750.0",
     "@aws-sdk/s3-request-presigner": "^3.750.0",
     "@cloudbase/security": "*",
-    "@cloudbase/shared": "*"
+    "@cloudbase/shared": "*",
+    "ssh2": "^2.0.0"
   },
   "devDependencies": {
     "@types/jest": "^29.5.14",
+    "@types/ssh2": "^1.15.6",
     "aws-sdk-client-mock": "^4.1.0",
     "jest": "^29.7.0",
     "ts-jest": "^29.2.5"

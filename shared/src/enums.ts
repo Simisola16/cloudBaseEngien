@@ -33,6 +33,7 @@ export const PLATFORM_STAFF_ROLES: readonly UserRole[] = [
 ];
 
 export const ProviderCode = {
+  DATABASEMART_VPS: 'databasemart-vps',
   MONGODB_ATLAS: 'mongodb-atlas',
   SUPABASE: 'supabase',
   AWS_RDS: 'aws-rds',

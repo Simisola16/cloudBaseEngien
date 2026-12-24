@@ -1,6 +1,12 @@
 import { ProviderCode } from '@cloudbase/shared';
 import type { ProviderCapabilities } from '@cloudbase/shared';
 import type { FetchLike } from './http';
+import {
+  DATABASEMART_VPS_CAPABILITIES,
+  DatabaseMartVpsAdapter,
+  type DatabaseMartVpsCredentials,
+  type SshExecFn,
+} from './adapters/databasemart-vps.adapter';
 import { ATLAS_CAPABILITIES, MongoAtlasAdapter, type AtlasCredentials } from './adapters/mongodb-atlas.adapter';
 import { SUPABASE_CAPABILITIES, SupabaseAdapter, type SupabaseCredentials } from './adapters/supabase.adapter';
 import { AWS_RDS_CAPABILITIES, AwsRdsAdapter, type AwsRdsClients, type AwsRdsCredentials } from './adapters/aws-rds.adapter';
@@ -26,10 +32,20 @@ export interface ProviderDefinition {
 }
 
 function missingFields(definition: ProviderDefinition, credentials: CredentialPayload | null | undefined): string[] {
-  return definition.requiredCredentialFields.filter((f) => {
+  const missing = definition.requiredCredentialFields.filter((f) => {
     const v = credentials?.[f];
     return typeof v !== 'string' || v.trim() === '';
   });
+  if (definition.code === ProviderCode.DATABASEMART_VPS) {
+    const pw = credentials?.password;
+    const pk = credentials?.privateKey;
+    const hasPassword = typeof pw === 'string' && pw.trim() !== '';
+    const hasKey = typeof pk === 'string' && pk.trim() !== '';
+    if (!hasPassword && !hasKey) {
+      missing.push('password (or privateKey)');
+    }
+  }
+  return missing;
 }
 
 /**
@@ -105,6 +121,7 @@ export interface RegistryOverrides {
   fetch?: FetchLike;
   rds?: Partial<AwsRdsClients>;
   s3Client?: ConstructorParameters<typeof CloudflareR2Adapter>[1];
+  sshExec?: SshExecFn;
   now?: () => number;
 }
 
@@ -113,6 +130,28 @@ const strList = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filt
 
 export function createDefaultRegistry(overrides: RegistryOverrides = {}): ProviderRegistry {
   const registry = new ProviderRegistry();
+  registry.register({
+    code: ProviderCode.DATABASEMART_VPS,
+    capabilities: DATABASEMART_VPS_CAPABILITIES,
+    requiredCredentialFields: ['host', 'username'],
+    optionalCredentialFields: ['password', 'privateKey', 'sshPort', 'publicHost', 'portRangeStart', 'portRangeEnd', 'backupDir'],
+    create: (c) =>
+      new DatabaseMartVpsAdapter(
+        {
+          host: str(c.host) as string,
+          username: str(c.username) as string,
+          password: str(c.password),
+          privateKey: str(c.privateKey),
+          sshPort: str(c.sshPort),
+          publicHost: str(c.publicHost),
+          portRangeStart: str(c.portRangeStart),
+          portRangeEnd: str(c.portRangeEnd),
+          backupDir: str(c.backupDir),
+        } satisfies DatabaseMartVpsCredentials,
+        overrides.sshExec,
+        overrides.now,
+      ),
+  });
   registry.register({
     code: ProviderCode.MONGODB_ATLAS,
     capabilities: ATLAS_CAPABILITIES,

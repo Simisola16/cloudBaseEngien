@@ -46,6 +46,13 @@ const envSchema = z.object({
   STRIPE_PUBLISHABLE_KEY: optionalString,
   STRIPE_WEBHOOK_SECRET: optionalString,
 
+  DATABASEMART_VPS_HOST: optionalString,
+  DATABASEMART_VPS_PORT: optionalString,
+  DATABASEMART_VPS_USERNAME: optionalString,
+  DATABASEMART_VPS_PASSWORD: optionalString,
+  DATABASEMART_VPS_PRIVATE_KEY: optionalString,
+  DATABASEMART_VPS_PUBLIC_HOST: optionalString,
+
   MONGODB_ATLAS_CLIENT_ID: optionalString,
   MONGODB_ATLAS_CLIENT_SECRET: optionalString,
 
@@ -97,6 +104,14 @@ export interface CloudbaseConfig {
   paypal: { clientId?: string; clientSecret?: string; webhookId?: string; mode: 'sandbox' | 'live' };
   flutterwave: { secretKey?: string; publicKey?: string; encryptionKey?: string; webhookSecretHash?: string };
   stripe: { secretKey?: string; publishableKey?: string; webhookSecret?: string };
+  databasemartVps: {
+    host?: string;
+    sshPort?: string;
+    username?: string;
+    password?: string;
+    privateKey?: string;
+    publicHost?: string;
+  };
   atlas: { clientId?: string; clientSecret?: string };
   supabase: { accessToken?: string; organizationSlug?: string };
   aws: { accessKeyId?: string; secretAccessKey?: string; region?: string };
@@ -213,6 +228,14 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       secretKey: e.STRIPE_SECRET_KEY,
       publishableKey: e.STRIPE_PUBLISHABLE_KEY,
       webhookSecret: e.STRIPE_WEBHOOK_SECRET,
+    },
+    databasemartVps: {
+      host: e.DATABASEMART_VPS_HOST,
+      sshPort: e.DATABASEMART_VPS_PORT,
+      username: e.DATABASEMART_VPS_USERNAME,
+      password: e.DATABASEMART_VPS_PASSWORD,
+      privateKey: e.DATABASEMART_VPS_PRIVATE_KEY,
+      publicHost: e.DATABASEMART_VPS_PUBLIC_HOST,
     },
     atlas: { clientId: e.MONGODB_ATLAS_CLIENT_ID, clientSecret: e.MONGODB_ATLAS_CLIENT_SECRET },
     supabase: { accessToken: e.SUPABASE_ACCESS_TOKEN, organizationSlug: e.SUPABASE_ORGANIZATION_SLUG },

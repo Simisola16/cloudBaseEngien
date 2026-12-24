@@ -97,8 +97,10 @@ describe('HTTP error translation', () => {
 describe('ProviderRegistry', () => {
   const registry = createDefaultRegistry();
 
-  it('registers all four providers with honest capability declarations', () => {
-    expect(registry.codes().sort()).toEqual(['aws-rds', 'cloudflare-r2', 'mongodb-atlas', 'supabase']);
+  it('registers all five providers with honest capability declarations', () => {
+    expect(registry.codes().sort()).toEqual(['aws-rds', 'cloudflare-r2', 'databasemart-vps', 'mongodb-atlas', 'supabase']);
+    expect(registry.getCapabilities('databasemart-vps').engines).toEqual(['POSTGRESQL', 'MYSQL', 'MONGODB']);
+    expect(registry.getCapabilities('databasemart-vps').supportsManualBackup).toBe(true);
     expect(registry.getCapabilities('supabase').platformManagedProject).toBe(true);
     expect(registry.getCapabilities('supabase').supportsManualBackup).toBe(false);
     expect(registry.getCapabilities('mongodb-atlas').supportsNetworkAccessRules).toBe(true);
@@ -107,7 +109,7 @@ describe('ProviderRegistry', () => {
   });
 
   it('refuses to build an adapter without credentials (PROVIDER_UNCONFIGURED)', () => {
-    for (const code of ['mongodb-atlas', 'supabase', 'cloudflare-r2', 'aws-rds']) {
+    for (const code of ['databasemart-vps', 'mongodb-atlas', 'supabase', 'cloudflare-r2', 'aws-rds']) {
       try {
         registry.createAdapter(code, {});
         throw new Error('expected failure');
@@ -117,6 +119,7 @@ describe('ProviderRegistry', () => {
       }
     }
     expect(registry.missingCredentialFields('mongodb-atlas', { clientId: 'x' })).toEqual(['clientSecret']);
+    expect(registry.missingCredentialFields('databasemart-vps', { host: '1.2.3.4', username: 'root' })).toEqual(['password (or privateKey)']);
   });
 
   it('rejects unknown providers and wrong provider kinds', () => {
