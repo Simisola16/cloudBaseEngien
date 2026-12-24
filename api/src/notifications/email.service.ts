@@ -791,6 +791,7 @@ export class EmailService {
   async sendCustomPlanAssignedEmail(params: {
     to: string;
     clientName?: string;
+    organizationId?: string;
     organizationName: string;
     planName: string;
     amountCents: number;
@@ -812,6 +813,10 @@ export class EmailService {
         ? '$0.00 USD (Complimentary)'
         : `$${(params.amountCents / 100).toFixed(2)} USD / ${intervalLabel}`;
     const greeting = params.clientName ? `Hi ${params.clientName}, ` : '';
+    const orgQuery = params.organizationId ? `org=${encodeURIComponent(params.organizationId)}` : '';
+    const billingUrl = params.activatedNow
+      ? `${this.webUrl}/dashboard/billing${orgQuery ? `?${orgQuery}` : ''}`
+      : `${this.webUrl}/dashboard/billing?${orgQuery ? `${orgQuery}&` : ''}payCustom=1`;
 
     const rendered = this.renderExecutiveEmail({
       preheader: params.activatedNow
@@ -843,8 +848,8 @@ export class EmailService {
           }
         : {}),
       cta: {
-        label: params.activatedNow ? 'Open Database Orbit Console' : 'Review & Activate Plan in Billing',
-        url: params.activatedNow ? `${this.webUrl}/dashboard/databases` : `${this.webUrl}/dashboard/billing`,
+        label: params.activatedNow ? 'Open Plan in Database Orbit' : 'Review & Pay in Billing',
+        url: billingUrl,
       },
       secondaryNote: 'Questions about your custom plan? Reply directly to this email or reach us at support@databaseorbit.com.',
       footerCategory: 'Custom Plan & Billing Notification',

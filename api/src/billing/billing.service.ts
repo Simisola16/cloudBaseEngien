@@ -562,7 +562,7 @@ export class BillingService {
 
     const existingSub = await this.prisma.subscription.findFirst({
       where: { organizationId: params.organizationId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
 
     const keepCustomPrice =
@@ -1647,7 +1647,7 @@ export class BillingService {
 
     const existingSub = await this.prisma.subscription.findFirst({
       where: { organizationId: params.organizationId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
 
     const subscription = existingSub

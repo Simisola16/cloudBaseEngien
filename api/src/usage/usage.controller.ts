@@ -149,7 +149,7 @@ export class UsageController {
   @RequirePermissions('databases:read')
   async dashboardOverview(@CurrentAuth() auth: AuthContext) {
     const orgId = auth.organizationId!;
-    const [instances, buckets, subscription, summaries, invoices, auditLogs] = await Promise.all([
+    const [instances, buckets, subscription, summaries, invoices, auditLogs, assignedAudit] = await Promise.all([
       this.prisma.databaseInstance.findMany({
         where: { organizationId: orgId, deletedAt: null },
         include: { provider: { select: { code: true, name: true } } },
@@ -159,7 +159,7 @@ export class UsageController {
       this.prisma.subscription.findFirst({
         where: { organizationId: orgId },
         include: { plan: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { updatedAt: 'desc' },
       }),
       this.prisma.usageSummary.findMany({
         where: { organizationId: orgId, period: 'DAILY' },
@@ -168,6 +168,10 @@ export class UsageController {
       }),
       this.prisma.invoice.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'desc' }, take: 5 }),
       this.prisma.auditLog.findMany({ where: { organizationId: orgId }, orderBy: { createdAt: 'desc' }, take: 10 }),
+      this.prisma.auditLog.findFirst({
+        where: { organizationId: orgId, action: 'admin.subscription.assigned' },
+        orderBy: { createdAt: 'desc' },
+      }),
     ]);
 
     const activeDeployments = instances.filter((i) => i.status === 'ACTIVE').length;
@@ -195,10 +199,18 @@ export class UsageController {
       transferGbMonth: Math.round(transferGbMonth * 100) / 100,
       subscription: subscription
         ? {
+            id: subscription.id,
             planName: subscription.plan.name,
             planCode: subscription.plan.code,
             status: subscription.status,
             interval: subscription.interval,
+            isCustomPricing: subscription.plan.isCustomPricing,
+            customPriceCents: subscription.customPriceCents,
+            currentPeriodEnd: subscription.currentPeriodEnd,
+            assignedNote:
+              assignedAudit && assignedAudit.resourceId === subscription.id
+                ? ((assignedAudit.metadata as Record<string, unknown>)?.note as string | undefined) ?? null
+                : null,
           }
         : null,
       spendEstimatedCents,

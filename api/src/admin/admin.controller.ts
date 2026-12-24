@@ -915,7 +915,7 @@ export class AdminController {
 
     const existingSub = await this.prisma.subscription.findFirst({
       where: { organizationId: org.id },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
 
     const subscription = existingSub
@@ -958,13 +958,19 @@ export class AdminController {
           },
         });
 
+    // Ensure no older subscription rows shadow this newly assigned custom subscription
+    await this.prisma.subscription.updateMany({
+      where: { organizationId: org.id, id: { not: subscription.id }, status: { not: 'CANCELED' } },
+      data: { status: 'CANCELED', canceledAt: now, autoRenew: false },
+    });
+
     await this.audit.log({
       actorId: auth.userId,
       organizationId: org.id,
       action: 'admin.subscription.assigned',
       resourceType: 'Subscription',
       resourceId: subscription.id,
-      metadata: { planCode: plan.code, customPriceCents, interval, activationMode },
+      metadata: { planCode: plan.code, customPriceCents, interval, activationMode, ...(note ? { note } : {}) },
       ipAddress: req.ip,
       requestId: req.requestId,
     });
@@ -994,6 +1000,7 @@ export class AdminController {
         .sendCustomPlanAssignedEmail({
           to: recipient,
           clientName: org.owner?.name,
+          organizationId: org.id,
           organizationName: org.name,
           planName: plan.name,
           amountCents: customPriceCents,

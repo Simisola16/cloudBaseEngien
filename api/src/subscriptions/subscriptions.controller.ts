@@ -80,7 +80,7 @@ export class SubscriptionsController {
   @RequirePermissions('billing:read')
   async getSubscription(@CurrentAuth() auth: AuthContext) {
     const orgId = auth.organizationId!;
-    const [org, subscription, instanceCount, buckets, usageSummaries, paymentMethods, testingPlans] = await Promise.all([
+    const [org, subscription, instanceCount, buckets, usageSummaries, paymentMethods, testingPlans, assignedAudit] = await Promise.all([
       this.prisma.organization.findUnique({
         where: { id: orgId },
         include: { owner: { select: { email: true } } },
@@ -88,7 +88,7 @@ export class SubscriptionsController {
       this.prisma.subscription.findFirst({
         where: { organizationId: orgId },
         include: { plan: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { updatedAt: 'desc' },
       }),
       this.prisma.databaseInstance.count({
         where: { organizationId: orgId, deletedAt: null, status: { notIn: ['DELETED', 'FAILED'] } },
@@ -109,6 +109,10 @@ export class SubscriptionsController {
           OR: [{ dailyPriceCents: { not: null } }, { weeklyPriceCents: { not: null } }],
         },
         orderBy: { sortOrder: 'asc' },
+      }),
+      this.prisma.auditLog.findFirst({
+        where: { organizationId: orgId, action: 'admin.subscription.assigned' },
+        orderBy: { createdAt: 'desc' },
       }),
     ]);
 
@@ -175,6 +179,10 @@ export class SubscriptionsController {
             currentPeriodEnd: subscription.currentPeriodEnd,
             cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
             customPriceCents: subscription.customPriceCents,
+            assignedNote:
+              assignedAudit && assignedAudit.resourceId === subscription.id
+                ? ((assignedAudit.metadata as Record<string, unknown>)?.note as string | undefined) ?? null
+                : null,
             effectivePriceCents:
               subscription.customPriceCents ??
               priceForInterval(

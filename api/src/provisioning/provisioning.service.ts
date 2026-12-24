@@ -69,7 +69,7 @@ export class ProvisioningService {
     const subscription = await this.prisma.subscription.findFirst({
       where: { organizationId: params.organizationId, status: { in: ['ACTIVE', 'TRIALING'] } },
       include: { plan: true },
-      orderBy: { createdAt: 'desc' },
+      orderBy: { updatedAt: 'desc' },
     });
     if (!subscription) {
       throw new AppError(
