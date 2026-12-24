@@ -989,7 +989,16 @@ export class AdminController {
         (activationMode === 'ACTIVE_NOW'
           ? `Your workspace "${org.name}" has been assigned an active ${plan.name} at ${formattedUsd}.`
           : `An administrator assigned a custom ${plan.name} (${formattedUsd}) to "${org.name}". Open Billing to activate.`),
-      metadata: { subscriptionId: subscription.id, planCode: plan.code, customPriceCents, interval },
+      metadata: {
+        subscriptionId: subscription.id,
+        planCode: plan.code,
+        customPriceCents,
+        interval,
+        href:
+          activationMode === 'ACTIVE_NOW'
+            ? `/dashboard/billing?org=${encodeURIComponent(org.id)}`
+            : `/dashboard/billing?org=${encodeURIComponent(org.id)}&payCustom=1`,
+      },
       sendEmail: false,
     });
 
@@ -1253,6 +1262,17 @@ export class AdminController {
           })
           .catch((err) => ({ sent: false, recipient: ticket.createdBy.email, message: (err as Error).message }));
       }
+      await this.notifications
+        .create({
+          organizationId: ticket.organizationId,
+          userId: ticket.createdById,
+          type: 'support.reply',
+          title: `Support replied: ${ticket.subject}`,
+          body: text.slice(0, 220),
+          metadata: { ticketId: ticket.id, href: `/dashboard/support?ticket=${encodeURIComponent(ticket.id)}` },
+          sendEmail: false,
+        })
+        .catch(() => {});
     }
     return { ...msg, emailResult };
   }
@@ -1382,6 +1402,24 @@ export class AdminController {
       ipAddress: req.ip,
       requestId: req.requestId,
     });
+
+    // If the inquiring client also has a registered Database Orbit account, deliver an in-app notification too
+    const matchedUser = await this.prisma.user.findUnique({
+      where: { email: lead.email.toLowerCase().trim() },
+      select: { id: true },
+    });
+    if (matchedUser) {
+      await this.notifications
+        .create({
+          userId: matchedUser.id,
+          type: 'support.inquiry_reply',
+          title: subject,
+          body: message.slice(0, 240),
+          metadata: { leadId: lead.id, href: '/dashboard/notifications' },
+          sendEmail: false,
+        })
+        .catch(() => {});
+    }
 
     return { lead: updatedLead, emailResult };
   }

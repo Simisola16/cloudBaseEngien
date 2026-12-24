@@ -6,6 +6,7 @@ import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext }
 import { PrismaService } from '../common/prisma.service';
 import { AppError } from '../common/errors';
 import { EmailService } from '../notifications/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 
 @ApiTags('Support')
 @Controller()
@@ -13,7 +14,35 @@ export class SupportController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  private async notifyAdminsInApp(input: {
+    type: string;
+    title: string;
+    body: string;
+    metadata: Record<string, unknown>;
+  }) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: { in: ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'SUPPORT_AGENT'] }, deletedAt: null },
+      select: { id: true },
+      take: 20,
+    });
+    await Promise.all(
+      admins.map((a) =>
+        this.notifications
+          .create({
+            userId: a.id,
+            type: input.type,
+            title: input.title,
+            body: input.body,
+            metadata: input.metadata,
+            sendEmail: false,
+          })
+          .catch(() => {}),
+      ),
+    );
+  }
 
   @Public()
   @Post('contact-sales')
@@ -24,7 +53,7 @@ export class SupportController {
     const cleanCompany = sanitizePlainText(input.company, 120);
     const cleanTeamSize = input.teamSize ? sanitizePlainText(input.teamSize, 40) : null;
     const cleanMessage = sanitizePlainText(input.message, 4000);
-    await this.prisma.contactSalesLead.create({
+    const lead = await this.prisma.contactSalesLead.create({
       data: {
         name: cleanName,
         email: cleanEmail,
@@ -45,6 +74,12 @@ export class SupportController {
         message: cleanMessage,
       })
       .catch(() => {});
+    void this.notifyAdminsInApp({
+      type: 'admin.lead.created',
+      title: `New client inquiry from ${cleanCompany}`,
+      body: `${cleanName} (${cleanEmail}): ${cleanMessage.slice(0, 180)}`,
+      metadata: { leadId: lead.id, href: `/admin/support?tab=leads&lead=${encodeURIComponent(lead.id)}` },
+    }).catch(() => {});
     return { received: true };
   }
 
@@ -139,6 +174,12 @@ export class SupportController {
         message,
       })
       .catch(() => {});
+    void this.notifyAdminsInApp({
+      type: 'admin.ticket.created',
+      title: `New support ticket: ${ticket.subject}`,
+      body: `${auth.name || auth.email}${org?.name ? ` (${org.name})` : ''}: ${message.slice(0, 180)}`,
+      metadata: { ticketId: ticket.id, href: `/admin/support?ticket=${encodeURIComponent(ticket.id)}` },
+    }).catch(() => {});
     return ticket;
   }
 
@@ -208,6 +249,12 @@ export class SupportController {
         message: text,
       })
       .catch(() => {});
+    void this.notifyAdminsInApp({
+      type: 'admin.ticket.reply',
+      title: `Client replied: ${ticket.subject}`,
+      body: `${auth.name || auth.email}: ${text.slice(0, 180)}`,
+      metadata: { ticketId: ticket.id, href: `/admin/support?ticket=${encodeURIComponent(ticket.id)}` },
+    }).catch(() => {});
     return msg;
   }
 
