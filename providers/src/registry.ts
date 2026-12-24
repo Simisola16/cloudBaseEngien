@@ -36,7 +36,7 @@ function missingFields(definition: ProviderDefinition, credentials: CredentialPa
     const v = credentials?.[f];
     return typeof v !== 'string' || v.trim() === '';
   });
-  if (definition.code === ProviderCode.DATABASEMART_VPS) {
+  if (definition.code === ProviderCode.ORBIT_CLOUD) {
     const pw = credentials?.password;
     const pk = credentials?.privateKey;
     const hasPassword = typeof pw === 'string' && pw.trim() !== '';
@@ -131,7 +131,7 @@ const strList = (v: unknown): string[] | undefined => (Array.isArray(v) ? v.filt
 export function createDefaultRegistry(overrides: RegistryOverrides = {}): ProviderRegistry {
   const registry = new ProviderRegistry();
   registry.register({
-    code: ProviderCode.DATABASEMART_VPS,
+    code: ProviderCode.ORBIT_CLOUD,
     capabilities: DATABASEMART_VPS_CAPABILITIES,
     requiredCredentialFields: ['host', 'username'],
     optionalCredentialFields: ['password', 'privateKey', 'sshPort', 'publicHost', 'portRangeStart', 'portRangeEnd', 'backupDir'],

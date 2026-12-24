@@ -28,147 +28,110 @@ export interface AssistantReply {
 }
 
 export const ASSISTANT_STARTER_PROMPTS = [
-  'Compare MongoDB Atlas vs Supabase vs Amazon RDS',
+  'Which database engines does Database Orbit support?',
   'Show Database Orbit USD pricing plans and quotas',
-  'How do I provision a MongoDB cluster via REST API?',
+  'How do I deploy a PostgreSQL database via REST API?',
   'How do I connect my app to a Database Orbit database?',
-  'How are backups, snapshots and PITR handled?',
-  'How are provider credentials and API keys secured?',
+  'How are backups and restores handled?',
+  'How are database credentials and API keys secured?',
 ];
 
 export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
   {
     id: 'overview-control-plane',
     category: 'Architecture',
-    title: 'Database Orbit Control Plane vs External Data Plane',
-    keywords: ['database orbit', 'orbit', 'cloudbase', 'what is', 'architecture', 'control plane', 'data plane', 'overview', 'how does it work', 'providers'],
+    title: 'Database Orbit Cloud Platform Overview',
+    keywords: ['database orbit', 'orbit', 'cloudbase', 'what is', 'architecture', 'control plane', 'data plane', 'overview', 'how does it work', 'engines'],
     answer:
-      'Database Orbit is a unified multi-provider Database-as-a-Service (DBaaS) and Backend-as-a-Service (BaaS) platform. Database Orbit operates the **Control Plane** (identity, MFA, organizations, RBAC, USD subscriptions, Stripe billing ledger, idempotent BullMQ provisioning, hourly metering, support and audit logs), while your actual database instances and storage buckets run directly on the **External Data Plane** of configured providers: **MongoDB Atlas**, **Supabase**, **Amazon RDS** and **Cloudflare R2**.',
+      'Database Orbit is a fully managed Database-as-a-Service (DBaaS) platform powered by **Database Orbit Cloud**. Launch isolated **PostgreSQL 16**, **MySQL 8.0**, and **MongoDB 7** database instances in seconds with dedicated persistent storage, per-tier CPU & RAM allocations, live resource telemetry, compressed backups/restores, scoped API keys, RBAC workspaces, MFA security, and transparent USD billing.',
     sources: [
       { title: 'Docs: Introduction', href: '/docs/introduction' },
       { title: 'About Database Orbit', href: '/about' },
     ],
-    followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How does the provisioning state machine work?'],
+    followUps: ['Which database engines does Database Orbit support?', 'Show Database Orbit USD pricing plans and quotas'],
   },
   {
-    id: 'provider-comparison',
-    category: 'Providers',
-    title: 'Choosing Between MongoDB Atlas, Supabase, Amazon RDS & Cloudflare R2',
-    keywords: ['compare', 'comparison', 'difference', 'which provider', 'mongodb', 'supabase', 'rds', 'aws', 'r2', 'choose', 'best'],
+    id: 'supported-engines',
+    category: 'Engines',
+    title: 'Supported Database Engines (PostgreSQL, MySQL & MongoDB)',
+    keywords: ['compare', 'comparison', 'difference', 'which engine', 'which database', 'mongodb', 'postgres', 'postgresql', 'mysql', 'choose', 'best', 'orbit-cloud'],
     answer:
-      'Choose a provider based on your workload and required capabilities:\n\n' +
-      '- **MongoDB Atlas (`mongodb-atlas`)**: Document databases (MongoDB replica sets). Supports standalone DB users, password rotation, CIDR IP access lists, SRV connection strings, process telemetry and M10+ cloud snapshots.\n' +
-      '- **Supabase (`supabase`)**: Full PostgreSQL + Backend platform projects (managed Postgres, connection pooler, Auth, Realtime and REST API). Backups are platform-managed.\n' +
-      '- **Amazon RDS (`aws-rds`)**: Standalone encrypted PostgreSQL or MySQL instances inside private VPCs with IAM role support, CloudWatch metrics, manual DB snapshots and Point-in-Time Recovery (PITR).\n' +
-      '- **Cloudflare R2 (`cloudflare-r2`)**: S3-compatible object storage with organization-prefixed buckets and short-lived presigned PUT/GET URLs (max 1 hour).',
+      'Choose the database engine that best fits your application on **Database Orbit Cloud (`orbit-cloud`)**:\n\n' +
+      '- **PostgreSQL 16 (`POSTGRESQL`)**: Relational SQL database ideal for SaaS apps, analytics, JSONB workloads, and transactional integrity. Includes user management, password rotation, live telemetry, and compressed `pg_dump` backups.\n' +
+      '- **MySQL 8.0 (`MYSQL`)**: High-performance relational database for web applications, e-commerce, and CMS workloads. Includes dedicated ports, live telemetry, and `mysqldump` backups.\n' +
+      '- **MongoDB 7 (`MONGODB`)**: Flexible NoSQL document database for rapid iteration, catalogs, and event data. Includes database users, live telemetry, and compressed `mongodump` archives.',
     sources: [
       { title: 'Product Catalogue', href: '/products' },
-      { title: 'Provider Capability Matrix', href: '/resources' },
+      { title: 'Developer Resources', href: '/resources' },
     ],
-    followUps: ['How do I provision a MongoDB cluster via REST API?', 'Show Database Orbit USD pricing plans and quotas'],
+    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'Show Database Orbit USD pricing plans and quotas'],
   },
   {
-    id: 'mongodb-atlas',
-    category: 'Providers',
-    title: 'Database Orbit MongoDB (MongoDB Atlas Integration)',
-    keywords: ['mongo', 'mongodb', 'atlas', 'cluster', 'replicaset', 'srv', 'cidr', 'm10', 'm20', 'm30', 'nosql', 'document'],
+    id: 'mongodb-engine',
+    category: 'Engines',
+    title: 'Database Orbit Managed MongoDB 7',
+    keywords: ['mongo', 'mongodb', 'cluster', 'nosql', 'document', 'mongosh'],
     answer:
-      'Database Orbit integrates with the official **MongoDB Atlas Administration API v2** using OAuth 2.0 Service Account authentication stored encrypted with AES-256-GCM. Each Database Orbit organization maps to an isolated Atlas Project (`/groups`).\n\nSupported operations include replica set provisioning, tier resizing, scoped database user creation and password rotation, CIDR network access rules, SRV connection retrieval, process metrics and on-demand cloud snapshots on dedicated tiers (`M10+`). Shared tiers reject manual snapshot calls honestly with `409 CAPABILITY_UNSUPPORTED`.',
+      'Database Orbit provisions isolated **MongoDB 7** instances on Database Orbit Cloud with dedicated persistent volumes, CPU/RAM quotas, and per-instance ports.\n\nSupported operations include deployment creation, compute resizing, database user management and password rotation, live resource metrics, and on-demand compressed `mongodump` backups and in-place restores.',
     codeSnippet: {
-      label: 'Provision MongoDB Atlas Cluster (cURL)',
+      label: 'Provision MongoDB 7 Deployment (cURL)',
       language: 'bash',
       code: `curl -X POST https://api.databaseorbit.com/v1/databases \\
   -H "Content-Type: application/json" \\
-  -H "X-API-Key: $CLOUDBASE_API_KEY" \\
+  -H "X-API-Key: $DATABASEORBIT_API_KEY" \\
   -H "Idempotency-Key: deploy-orders-01" \\
-  -d '{"provider":"mongodb-atlas","engine":"MONGODB","name":"orders-prod","region":"us-east","plan":"growth"}'`,
+  -d '{"provider":"orbit-cloud","engine":"MONGODB","name":"orders-prod","region":"us-central","plan":"growth"}'`,
     },
     sources: [
-      { title: 'Database Orbit MongoDB Product', href: '/products/mongodb' },
-      { title: 'Docs: MongoDB Integration', href: '/docs/mongodb-integration' },
+      { title: 'Database Orbit MongoDB', href: '/products/mongodb' },
+      { title: 'Docs: MongoDB Guide', href: '/docs/mongodb-integration' },
     ],
-    followUps: ['How do I connect my app to a Database Orbit database?', 'How are backups, snapshots and PITR handled?'],
+    followUps: ['How do I connect my app to a Database Orbit database?', 'How are backups and restores handled?'],
   },
   {
-    id: 'supabase-postgres',
-    category: 'Providers',
-    title: 'Database Orbit PostgreSQL & Backend (Supabase Integration)',
-    keywords: ['supabase', 'postgres', 'postgresql', 'backend', 'realtime', 'pooler', 'anon', 'service_role', 'project'],
+    id: 'postgresql-mysql-engine',
+    category: 'Engines',
+    title: 'Database Orbit Managed PostgreSQL 16 & MySQL 8.0',
+    keywords: ['postgres', 'postgresql', 'mysql', 'sql', 'relational', 'psql'],
     answer:
-      'Database Orbit provisions **Supabase** resources through the official **Supabase Management API v1** (`/v1/projects`). Database Orbit explicitly models Supabase as a **platform-managed project** (PostgreSQL + Pooler + Auth + Realtime + Storage + REST API) rather than a bare database instance.\n\n`GET /v1/databases/:id/connection` returns the direct PostgreSQL URI (without password), pooler host, REST API URL and public `anon` key. Privileged `service_role` keys require `databases:write` and `?includePrivileged=true`.',
+      'Database Orbit provisions dedicated **PostgreSQL 16** and **MySQL 8.0** instances on Database Orbit Cloud with isolated persistent storage volumes, automatic port allocation, and readiness verification before marking instances `ACTIVE`.\n\nCreate additional database users, rotate passwords, monitor live CPU/RAM/disk usage, and trigger compressed snapshots directly from the console or REST API.',
     codeSnippet: {
-      label: 'Provision Supabase PostgreSQL Project',
+      label: 'Provision PostgreSQL 16 Deployment',
       language: 'typescript',
       code: `const res = await fetch("https://api.databaseorbit.com/v1/databases", {
   method: "POST",
   headers: {
     "Content-Type": "application/json",
-    "X-API-Key": process.env.CLOUDBASE_API_KEY!,
+    "X-API-Key": process.env.DATABASEORBIT_API_KEY!,
     "Idempotency-Key": "pg-core-01",
   },
   body: JSON.stringify({
-    provider: "supabase",
+    provider: "orbit-cloud",
     engine: "POSTGRESQL",
     name: "core-postgres",
-    region: "us-east",
+    region: "us-central",
     plan: "growth",
   }),
 });`,
     },
     sources: [
       { title: 'Database Orbit PostgreSQL', href: '/products/postgresql' },
-      { title: 'Docs: PostgreSQL Integration', href: '/docs/postgresql-integration' },
+      { title: 'Docs: PostgreSQL Guide', href: '/docs/postgresql-integration' },
     ],
-    followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How do I connect my app to a Database Orbit database?'],
-  },
-  {
-    id: 'aws-rds',
-    category: 'Providers',
-    title: 'Amazon RDS Integration (PostgreSQL & MySQL)',
-    keywords: ['aws', 'rds', 'amazon', 'mysql', 'iam', 'vpc', 'cloudwatch', 'pitr', 'snapshot', 'sql'],
-    answer:
-      'The **Amazon RDS** adapter uses official AWS SDK v3 (`@aws-sdk/client-rds` and `@aws-sdk/client-cloudwatch`). It supports both **PostgreSQL** and **MySQL**, authenticates via IAM role chain or restricted static credentials, encrypts storage at rest by default, keeps instances private inside configured VPC security groups, supports manual DB snapshots and Point-in-Time Recovery (PITR), and automatically takes a final snapshot when deleting an instance.',
-    sources: [
-      { title: 'Database Orbit Managed Databases', href: '/products/database' },
-      { title: 'Provider Capability Matrix', href: '/resources' },
-    ],
-    followUps: ['How are backups, snapshots and PITR handled?', 'How are provider credentials and API keys secured?'],
-  },
-  {
-    id: 'cloudflare-r2',
-    category: 'Storage',
-    title: 'Database Orbit Object Storage (Cloudflare R2)',
-    keywords: ['storage', 'r2', 'cloudflare', 'bucket', 'buckets', 's3', 'upload', 'download', 'presigned', 'files', 'object'],
-    answer:
-      'Database Orbit Object Storage is backed by **Cloudflare R2** using the S3-compatible AWS SDK v3 and presigner. Every bucket is prefixed with your organization ID for strict tenant isolation.\n\nClients never receive raw R2 credentials—instead, request time-limited **presigned PUT upload** or **GET download URLs** (capped at 1 hour) via `POST /v1/storage/buckets/:id/upload-url` and `POST /v1/storage/buckets/:id/download-url`.',
-    codeSnippet: {
-      label: 'Generate Presigned Upload URL',
-      language: 'javascript',
-      code: `const res = await fetch("https://api.databaseorbit.com/v1/storage/buckets/BUCKET_ID/upload-url", {
-  method: "POST",
-  headers: { "Content-Type": "application/json", "X-API-Key": process.env.CLOUDBASE_API_KEY },
-  body: JSON.stringify({ key: "uploads/invoice.pdf", contentType: "application/pdf" }),
-});
-const { data } = await res.json(); // PUT file directly to data.url`,
-    },
-    sources: [
-      { title: 'Database Orbit Storage', href: '/products/storage' },
-      { title: 'Docs: Storage Integration', href: '/docs/storage-integration' },
-    ],
-    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How do I generate scoped API keys?'],
+    followUps: ['Which database engines does Database Orbit support?', 'How do I connect my app to a Database Orbit database?'],
   },
   {
     id: 'pricing-usd',
     category: 'Pricing & Billing',
     title: 'Database Orbit USD Pricing Plans & Entitlements',
-    keywords: ['price', 'pricing', 'cost', 'plan', 'plans', 'starter', 'growth', 'professional', 'business', 'enterprise', 'usd', 'monthly', 'annual', 'discount', 'overage', 'how much'],
+    keywords: ['price', 'pricing', 'cost', 'plan', 'plans', 'starter', 'growth', 'professional', 'business', 'enterprise', 'usd', 'monthly', 'annual', 'daily', 'weekly', 'discount', 'overage', 'how much'],
     answer:
-      'All Database Orbit retail plans are priced in **USD** and are editable live by administrators:\n\n' +
-      '- **Starter — $29/mo**: 1 database instance, 10 GB storage, 100 GB transfer, daily backups where supported, basic monitoring.\n' +
+      'All Database Orbit plans are billed transparently in **USD**:\n\n' +
+      '- **Starter — $29/mo**: 1 database instance, 10 GB storage, 100 GB transfer, daily backups, basic monitoring.\n' +
       '- **Growth — $99/mo**: Up to 3 instances, 50 GB storage, 500 GB transfer, automated backups, advanced monitoring, team collaboration.\n' +
-      '- **Professional — $249/mo**: Up to 10 instances, 200 GB storage, 2 TB transfer, high availability options, advanced analytics.\n' +
+      '- **Professional — $249/mo**: Up to 10 instances, 200 GB storage, 2 TB transfer, high-capacity compute, advanced analytics.\n' +
       '- **Business — $599/mo**: Up to 25 instances, 500 GB storage, 5 TB transfer, dedicated support channel, enhanced backup policies.\n' +
-      '- **Enterprise — Custom**: Custom resource allocations, dedicated infrastructure options and custom service agreements.\n\nAnnual billing applies a configurable discount (default 17%). Use the **Interactive USD Workload Estimator** on `/pricing` to model instances, storage and transfer.',
+      '- **Enterprise — Custom**: Custom dedicated infrastructure allocations and tailored agreements.\n\nAnnual billing applies a configurable discount (default 17%). Use the **Interactive USD Workload Estimator** on `/pricing` to model instances, storage and transfer.',
     sources: [
       { title: 'Pricing & USD Estimator', href: '/pricing' },
       { title: 'Contact Sales (Enterprise)', href: '/contact-sales' },
@@ -181,7 +144,7 @@ const { data } = await res.json(); // PUT file directly to data.url`,
     title: 'USD Billing, Embedded Card Checkout & PDF Invoices',
     keywords: ['billing', 'payment', 'payments', 'card', 'credit', 'debit', 'checkout', 'invoice', 'invoices', 'pdf', 'receipt', 'email', 'webhook', 'webhooks', 'refund', 'cancel', 'ledger', 'subscription', 'usd'],
     answer:
-      'Database Orbit bills all plans in **USD** using an embedded PCI-DSS compliant card form directly inside `/dashboard/billing`. Database Orbit never sees or stores raw card numbers.\n\nEvery charge is verified server-side, recorded in an immutable internal **Billing Ledger**, and immediately generates a downloadable **PDF invoice** accessible from `/dashboard/invoices` and emailed automatically to your organization billing email.',
+      'Database Orbit bills all plans in **USD** using an embedded PCI-DSS compliant card form directly inside `/dashboard/billing` and `/dashboard/payment-settings`. Database Orbit never sees or stores raw card numbers.\n\nEvery charge is verified server-side, recorded in an immutable internal **Billing Ledger**, and immediately generates a downloadable **PDF invoice** accessible from `/dashboard/invoices` and emailed automatically to your billing address.',
     sources: [
       { title: 'Docs: Webhooks', href: '/docs/webhooks' },
       { title: 'Billing Console', href: '/dashboard/billing' },
@@ -194,70 +157,68 @@ const { data } = await res.json(); // PUT file directly to data.url`,
     title: 'Usage Metering, Budgets & Reconciliation',
     keywords: ['usage', 'meter', 'metering', 'budget', 'alert', 'estimated', 'finalized', 'double charge', 'reconcile', 'margin'],
     answer:
-      'Database Orbit’s metering worker runs hourly with deterministic idempotency keys (`meter:<org>:<resource>:<type>:<hour>`) so retries never double-charge.\n\nEstimated mid-period usage is always displayed separately from finalized invoice charges. Organizations can configure a monthly USD budget and alert threshold (e.g., 80%) in `/dashboard/usage` or via `PUT /v1/usage/budget`.',
+      'Database Orbit’s metering engine tracks resource usage with deterministic idempotency keys (`meter:<org>:<resource>:<type>:<hour>`) so retries never double-charge.\n\nEstimated mid-period usage is always displayed separately from finalized invoice charges. Organizations can configure a monthly USD budget and alert threshold (e.g., 80%) in `/dashboard/usage` or via `PUT /v1/usage/budget`.',
     sources: [
       { title: 'Docs: Usage & Billing', href: '/docs/usage-and-billing' },
       { title: 'Usage Dashboard', href: '/dashboard/usage' },
     ],
-    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does Stripe billing and webhook verification work?'],
+    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does USD billing, card checkout, and PDF invoicing work?'],
   },
   {
     id: 'connect-database',
     category: 'Operations',
-    title: 'Connecting Your Application to a Database Orbit Managed Databases',
-    keywords: ['connect', 'connection', 'uri', 'string', 'driver', 'node', 'python', 'mongosh', 'psql', 'compass', 'password', 'user', 'rotate', 'credentials'],
+    title: 'Connecting Your Application to a Database Orbit Instance',
+    keywords: ['connect', 'connection', 'uri', 'string', 'driver', 'node', 'python', 'mongosh', 'psql', 'mysql', 'compass', 'password', 'user', 'rotate', 'credentials'],
     answer:
-      'To connect securely (following the guided 3-step Connect workflow in `/dashboard/databases`):\n\n' +
-      '1. **Database User**: Create a least-privilege database user (`POST /v1/databases/:id/users`) or rotate credentials (`POST /v1/databases/:id/credentials/rotate`). Passwords are shown once only.\n' +
-      '2. **Network Access**: Add your application CIDR block (`PUT /v1/databases/:id/network-access`) for Atlas, or configure VPC security groups for RDS.\n' +
-      '3. **Driver URI**: Fetch the credential-free endpoint from `GET /v1/databases/:id/connection`, inject the password from your secret manager, and connect via Node.js, Python, PHP, `mongosh`, or `psql`.',
+      'To connect securely from your application or GUI client:\n\n' +
+      '1. **Open Connect Modal**: Click **Connect** on any `ACTIVE` deployment in `/dashboard/databases`.\n' +
+      '2. **Copy Your Connection URI**: Click **Reveal Password** to view your encrypted admin credentials, or create a dedicated least-privilege database user in the **Database Users** tab (`POST /v1/databases/:id/users`).\n' +
+      '3. **Connect**: Paste the `postgresql://`, `mysql://`, or `mongodb://` URI into Node.js, Python, PHP, `psql`, `mysql`, `mongosh`, TablePlus, DBeaver, or MongoDB Compass.',
     codeSnippet: {
-      label: 'Connect with Node.js (MongoDB / Postgres)',
+      label: 'Fetch Connection Info (Node.js)',
       language: 'javascript',
-      code: `// Fetch connection metadata via Database Orbit API
-const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/connection", {
-  headers: { "X-API-Key": process.env.CLOUDBASE_API_KEY }
+      code: `const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/connection", {
+  headers: { "X-API-Key": process.env.DATABASEORBIT_API_KEY }
 }).then(r => r.json());
-// Combine data.host / data.uri with your secret-managed DB password`,
+// Use data.uri with your secret-managed password`,
     },
     sources: [
       { title: 'Docs: Connection Management', href: '/docs/connection-management' },
       { title: 'Databases Console', href: '/dashboard/databases' },
     ],
-    followUps: ['How do I provision a MongoDB cluster via REST API?', 'How are provider credentials and API keys secured?'],
+    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'How are database credentials and API keys secured?'],
   },
   {
     id: 'provisioning-engine',
     category: 'Operations',
-    title: 'Provisioning Engine, BullMQ & State Machine',
-    keywords: ['provision', 'provisioning', 'deploy', 'deployment', 'job', 'bullmq', 'redis', 'queue', 'idempotency', 'state', 'pending', 'queued', 'active', 'reconcile'],
+    title: 'Provisioning Engine & Readiness Verification',
+    keywords: ['provision', 'provisioning', 'deploy', 'deployment', 'job', 'queue', 'idempotency', 'state', 'pending', 'queued', 'active', 'reconcile'],
     answer:
-      'Database provisioning is asynchronous and idempotent:\n\n' +
-      '1. `POST /v1/databases` validates account status, active subscription, plan instance limits, provider readiness and region.\n' +
-      '2. Creates a `DeploymentJob` keyed by `(organizationId, Idempotency-Key)` and returns `202 Accepted` with status `QUEUED`.\n' +
-      '3. The BullMQ worker (`backend/worker`) locks the job, calls the external provider adapter, and **polls the provider until readiness is confirmed** before marking the deployment `ACTIVE`.\n' +
-      '4. A reconciliation worker periodically compares Database Orbit records against live external providers to catch drift.',
+      'Database provisioning is asynchronous, idempotent, and verified end-to-end:\n\n' +
+      '1. `POST /v1/databases` validates account status, active subscription, plan instance limits, and region.\n' +
+      '2. Creates a `DeploymentJob` keyed by `(organizationId, Idempotency-Key)` and returns `202 Accepted` (`QUEUED`).\n' +
+      '3. Database Orbit provisions an isolated container + persistent volume, **pings the database engine until it accepts connections**, marks the deployment `ACTIVE`, and emails you once ready.',
     sources: [
       { title: 'Docs: Database Provisioning', href: '/docs/database-provisioning' },
       { title: 'Monitoring Console', href: '/dashboard/monitoring' },
     ],
-    followUps: ['Why did provisioning return 409 PROVIDER_UNCONFIGURED?', 'How do I provision a MongoDB cluster via REST API?'],
+    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'How do I connect my app to a Database Orbit database?'],
   },
   {
     id: 'backups-dr',
     category: 'Operations',
-    title: 'Backups, Snapshots, Restores & PITR Responsibility',
-    keywords: ['backup', 'backups', 'restore', 'recovery', 'pitr', 'point in time', 'snapshot', 'retention', 'disaster'],
+    title: 'Backups, Snapshots & Disaster Recovery',
+    keywords: ['backup', 'backups', 'restore', 'recovery', 'snapshot', 'retention', 'disaster'],
     answer:
-      'Database Orbit coordinates backup triggers, retention policies and `BackupRestore` audit history, while physical snapshot storage and restoration execute on the external provider:\n\n' +
-      '- **MongoDB Atlas**: On-demand cloud snapshots & restores supported on dedicated tiers (`M10+`).\n' +
-      '- **Amazon RDS**: Manual DB snapshots, automated backups, Point-in-Time Recovery (PITR), restore-to-new-instance and final snapshot on delete.\n' +
-      '- **Supabase**: Backups are provider-managed; Database Orbit surfaces backup listings honestly without faking unsupported triggers.\n\nDatabase Orbit never marks a backup `COMPLETED` until the provider confirms completion, and restores require typing the deployment name (`confirmName`).',
+      'Database Orbit provides on-demand compressed backups and in-place restores across **PostgreSQL**, **MySQL**, and **MongoDB**:\n\n' +
+      '- **Trigger Snapshots**: Run `POST /v1/databases/:id/backups` or click **Create Manual Backup** in the deployment Backups tab.\n' +
+      '- **Verified Completion**: Backups are only marked `COMPLETED` once the compressed archive is verified on disk with its exact byte size.\n' +
+      '- **Protected Restores**: Restores require typing the exact deployment name (`confirmName`) and record a full audit trail.',
     sources: [
       { title: 'Backups Console', href: '/dashboard/backups' },
       { title: 'Developer Resources', href: '/resources' },
     ],
-    followUps: ['Compare MongoDB Atlas vs Supabase vs Amazon RDS', 'How does the provisioning state machine work?'],
+    followUps: ['Which database engines does Database Orbit support?', 'How does the provisioning engine work?'],
   },
   {
     id: 'security-rbac-mfa',
@@ -266,16 +227,16 @@ const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/c
     keywords: ['security', 'secure', 'encryption', 'aes', 'mfa', 'totp', 'rbac', 'role', 'roles', 'permission', 'permissions', 'api key', 'api keys', 'secret', 'secrets', 'tenant', 'isolation'],
     answer:
       'Database Orbit enforces defense-in-depth across every request:\n\n' +
-      '- **Secret Encryption**: Provider credentials, MFA secrets and initial DB passwords are encrypted at rest with **AES-256-GCM** (`SecretCipher`) using unique 12-byte IVs and authenticated tags.\n' +
-      '- **8-Role RBAC & Tenant Isolation**: `CUSTOMER`, `ORGANIZATION_OWNER`, `ORGANIZATION_ADMIN`, `DEVELOPER`, `BILLING_MANAGER`, `SUPPORT_AGENT`, `PLATFORM_ADMIN` and `SUPER_ADMIN`. Writing provider credentials requires `SUPER_ADMIN`.\n' +
-      '- **TOTP MFA & Rotating Sessions**: `otplib` QR setup + 8 single-use recovery codes + rotating SHA-256 refresh tokens.\n' +
-      '- **Scoped API Keys**: `cb_live_...` keys store only a SHA-256 hash, display the raw secret once at creation, enforce explicit permission scopes and bind strictly to one organization.',
+      '- **Secret Encryption**: Infrastructure credentials, MFA secrets, and database passwords are encrypted at rest with **AES-256-GCM** using unique 12-byte IVs.\n' +
+      '- **8-Role RBAC & Tenant Isolation**: `CUSTOMER`, `ORGANIZATION_OWNER`, `ORGANIZATION_ADMIN`, `DEVELOPER`, `BILLING_MANAGER`, `SUPPORT_AGENT`, `PLATFORM_ADMIN`, and `SUPER_ADMIN`.\n' +
+      '- **TOTP MFA & Rotating Sessions**: Google Authenticator QR setup + 8 single-use recovery codes + rotating SHA-256 refresh tokens.\n' +
+      '- **Scoped API Keys**: `cb_live_...` keys store only a SHA-256 hash, display the raw secret once at creation, enforce explicit permission scopes, and bind strictly to one organization.',
     sources: [
       { title: 'Docs: Authentication', href: '/docs/authentication' },
       { title: 'Docs: API Keys', href: '/docs/api-keys' },
       { title: 'Account Security Settings', href: '/dashboard/settings' },
     ],
-    followUps: ['How do I generate scoped API keys?', 'Why did provisioning return 409 PROVIDER_UNCONFIGURED?'],
+    followUps: ['How do I connect my app to a Database Orbit database?', 'Show Database Orbit USD pricing plans and quotas'],
   },
   {
     id: 'error-troubleshooting',
@@ -286,59 +247,23 @@ const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/c
       'Every error response includes `{ error: { code, message }, meta: { requestId } }`:\n\n' +
       '- **`402 PAYMENT_REQUIRED` / `PLAN_LIMIT_REACHED`**: Activate a subscription in `/dashboard/billing` or upgrade your plan to increase instance limits.\n' +
       '- **`403 FORBIDDEN`**: Your role or API key scopes lack the required permission, or you attempted cross-organization access.\n' +
-      '- **`409 PROVIDER_UNCONFIGURED`**: The selected provider is awaiting credentials from a `SUPER_ADMIN` at `/admin/provider-credentials` (or in `.env`).\n' +
-      '- **`409 CAPABILITY_UNSUPPORTED`**: The selected provider/tier does not support the requested feature (e.g. manual snapshots on Supabase or shared Atlas tiers).\n' +
+      '- **`409 PROVIDER_UNCONFIGURED`**: Infrastructure node credentials have not yet been configured by an administrator.\n' +
       '- **`429 RATE_LIMITED`**: Back off exponentially and retry with the same `Idempotency-Key`.',
     sources: [
       { title: 'Docs: Error Handling', href: '/docs/error-handling' },
       { title: 'System Status', href: '/status' },
     ],
-    followUps: ['How do I configure provider credentials as an admin?', 'How do I open a support ticket?'],
-  },
-  {
-    id: 'admin-and-training',
-    category: 'Administration',
-    title: 'Administrator Console, Provider Setup & AI Assistant Training',
-    keywords: ['admin', 'administrator', 'super admin', 'configure provider', 'credentials', 'train', 'training', 'teach', 'knowledge', 'chatbot', 'assistant'],
-    answer:
-      'Authorized staff (`PLATFORM_ADMIN` and `SUPER_ADMIN`) access the separated **Administrator Console** at `/admin`:\n\n' +
-      '- **Provider Credentials (`/admin/provider-credentials`)**: Super-Admin write-only encrypted credential vault for Atlas, Supabase, RDS and R2.\n' +
-      '- **Provider Management (`/admin/providers`)**: Run live `Test Connection` checks, enable/disable providers and manage capacity.\n' +
-      '- **Pricing (`/admin/pricing`)**: Edit USD prices, annual discounts and entitlements live.\n' +
-      '- **AI Assistant Training (`/admin/assistant`)**: Inspect the trained knowledge corpus, add custom Q&A runbooks or company policies persisted in PostgreSQL, and test answers immediately.',
-    sources: [
-      { title: 'Admin Console', href: '/admin' },
-      { title: 'AI Assistant Training', href: '/admin/assistant' },
-    ],
-    followUps: ['How are provider credentials and API keys secured?', 'How do I deploy Database Orbit with Docker?'],
-  },
-  {
-    id: 'deployment-folder-structure',
-    category: 'Deployment',
-    title: 'Repository Structure (`frontend/` & `backend/`) & Docker Deployment',
-    keywords: ['docker', 'deploy', 'deployment', 'folder', 'structure', 'frontend', 'backend', 'run', 'local', 'migrate', 'seed', 'env'],
-    answer:
-      'Database Orbit is cleanly organized into:\n\n' +
-      '- **`frontend/`**: `frontend/web` (Next.js 15 App Router) and `frontend/ui` (shared design system).\n' +
-      '- **`backend/`**: `backend/api` (NestJS 11 REST API + Trained AI Assistant), `backend/worker` (BullMQ workers), `backend/database` (Prisma 6 + SQL migrations), `backend/providers`, `backend/billing`, `backend/auth`, `backend/security` and `backend/config`.\n' +
-      '- **`packages/shared/`**: Cross-stack types, enums and formatters.\n\nRun locally with `npm run db:migrate:deploy`, `npm run db:seed`, and start `api`, `worker`, and `web`—or run `docker compose up --build`.',
-    sources: [
-      { title: 'Docs: Getting Started', href: '/docs/getting-started' },
-      { title: 'System Status', href: '/status' },
-    ],
-    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How do I provision a MongoDB cluster via REST API?'],
+    followUps: ['How do I connect my app to a Database Orbit database?', 'Show Database Orbit USD pricing plans and quotas'],
   },
 ];
 
 const SYNONYMS: Record<string, string[]> = {
-  mongo: ['mongodb', 'atlas', 'cluster', 'nosql'],
-  mongodb: ['mongo', 'atlas', 'cluster'],
-  pg: ['postgres', 'postgresql', 'supabase', 'rds'],
-  postgres: ['postgresql', 'supabase', 'rds'],
+  mongo: ['mongodb', 'cluster', 'nosql'],
+  mongodb: ['mongo', 'cluster'],
+  pg: ['postgres', 'postgresql', 'sql'],
+  postgres: ['postgresql', 'sql'],
   price: ['pricing', 'cost', 'usd', 'plan', 'plans'],
   cost: ['pricing', 'price', 'usd', 'billing', 'overage'],
-  file: ['files', 'storage', 'r2', 'bucket', 'upload'],
-  s3: ['r2', 'storage', 'cloudflare', 'bucket', 'presigned'],
   deploy: ['provision', 'provisioning', 'create', 'launch'],
   auth: ['authentication', 'login', 'mfa', 'rbac', 'key', 'security'],
   chat: ['assistant', 'train', 'training', 'knowledge'],
@@ -371,7 +296,7 @@ export function queryTrainedKnowledge(
   if (!normalizedQuery || /^(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(normalizedQuery)) {
     return {
       reply:
-        'Hello! I am the **Database Orbit Infrastructure Assistant**, trained on Database Orbit’s multi-provider architecture, MongoDB Atlas, Supabase, Amazon RDS, Cloudflare R2, USD pricing, REST API, RBAC security and deployment workflows.\n\nAsk me anything about provisioning, connecting your application, pricing, or troubleshooting.',
+        'Hello! I am the **Database Orbit AI Assistant**, trained on Database Orbit Cloud (PostgreSQL 16, MySQL 8.0, and MongoDB 7), USD pricing plans, REST API endpoints, backups, RBAC security, and deployment workflows.\n\nAsk me anything about deploying, connecting your application, pricing, or troubleshooting.',
       confidence: 1,
       mode: 'trained-local',
       sources: [
@@ -401,7 +326,7 @@ export function queryTrainedKnowledge(
         if (titleLower.includes(tok)) score += 2.2;
         if (bodyLower.includes(tok)) score += 0.7;
       }
-      if (doc.isCustom && score > 0) score += 2.5; // prioritize admin-trained org knowledge
+      if (doc.isCustom && score > 0) score += 2.5;
       return { doc, score };
     })
     .filter((s) => s.score > 0)
@@ -410,7 +335,7 @@ export function queryTrainedKnowledge(
   if (scored.length === 0 || scored[0].score < 2.2) {
     return {
       reply:
-        'I did not find an exact match in my current Database Orbit training corpus for that question. You can explore our full documentation, check USD pricing, or administrators can train me on custom runbooks in `/admin/assistant`.',
+        'I did not find an exact match in my current Database Orbit training corpus for that question. You can explore our full documentation, check USD pricing, or contact support.',
       confidence: 0.2,
       mode: 'trained-local',
       sources: [

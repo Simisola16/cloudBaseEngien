@@ -35,7 +35,7 @@ export async function resolveProviderCredentials(providerId: string, code: strin
     return cipher.decryptJson<CredentialPayload>(stored.encryptedPayload);
   }
   switch (code) {
-    case ProviderCode.DATABASEMART_VPS:
+    case ProviderCode.ORBIT_CLOUD:
       return workerConfig.databasemartVps.host &&
         workerConfig.databasemartVps.username &&
         (workerConfig.databasemartVps.password || workerConfig.databasemartVps.privateKey)

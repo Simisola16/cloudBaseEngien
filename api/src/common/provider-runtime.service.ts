@@ -36,7 +36,7 @@ export class ProviderRuntimeService {
   private envCredentialsFor(code: string): CredentialPayload | null {
     const c = this.appConfig.config;
     switch (code) {
-      case ProviderCode.DATABASEMART_VPS:
+      case ProviderCode.ORBIT_CLOUD:
         if (c.databasemartVps.host && c.databasemartVps.username && (c.databasemartVps.password || c.databasemartVps.privateKey)) {
           return {
             host: c.databasemartVps.host,

@@ -450,8 +450,8 @@ export class AdminController {
       }),
     );
     return enriched.sort((a, b) => {
-      if (a.code === 'databasemart-vps') return -1;
-      if (b.code === 'databasemart-vps') return 1;
+      if (a.code === 'orbit-cloud') return -1;
+      if (b.code === 'orbit-cloud') return 1;
       return a.name.localeCompare(b.name);
     });
   }

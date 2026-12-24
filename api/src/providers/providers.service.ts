@@ -14,6 +14,7 @@ export class ProvidersService {
   async listProviders() {
     const [providers, plans] = await Promise.all([
       this.prisma.provider.findMany({
+        where: { isEnabled: true },
         include: { regions: { where: { isEnabled: true }, orderBy: { code: 'asc' } }, capabilities: true },
         orderBy: { name: 'asc' },
       }),
@@ -52,8 +53,8 @@ export class ProvidersService {
     );
 
     return items.sort((a, b) => {
-      if (a.code === 'databasemart-vps') return -1;
-      if (b.code === 'databasemart-vps') return 1;
+      if (a.code === 'orbit-cloud') return -1;
+      if (b.code === 'orbit-cloud') return 1;
       if (a.isEnabled !== b.isEnabled) return a.isEnabled ? -1 : 1;
       return a.name.localeCompare(b.name);
     });

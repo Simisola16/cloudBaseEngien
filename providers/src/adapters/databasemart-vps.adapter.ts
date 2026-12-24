@@ -49,8 +49,8 @@ export interface SshExecResult {
 export type SshExecFn = (command: string, timeoutMs?: number) => Promise<SshExecResult>;
 
 export const DATABASEMART_VPS_CAPABILITIES: ProviderCapabilities = {
-  code: ProviderCode.DATABASEMART_VPS,
-  displayName: 'Database Mart VPS',
+  code: ProviderCode.ORBIT_CLOUD,
+  displayName: 'Database Orbit Cloud',
   kind: 'database',
   engines: [DatabaseEngine.POSTGRESQL, DatabaseEngine.MYSQL, DatabaseEngine.MONGODB],
   platformManagedProject: false,
@@ -68,8 +68,8 @@ export const DATABASEMART_VPS_CAPABILITIES: ProviderCapabilities = {
   supportsRealtime: false,
   supportsObjectStorage: false,
   notes: [
-    'Provisions isolated Docker containers with dedicated persistent volumes, CPU/RAM quotas, and per-instance ports on your Database Mart Linux VPS.',
-    'Supports PostgreSQL 16, MySQL 8.0, and MongoDB 7 with live container metrics and compressed pg_dump / mysqldump / mongodump backups.',
+    'Provisions isolated PostgreSQL 16, MySQL 8.0, and MongoDB 7 instances with dedicated persistent volumes, CPU/RAM quotas, and per-instance ports on Database Orbit Cloud.',
+    'Includes live resource metrics, on-demand compressed backups, in-place restores, and scoped database user management.',
   ],
 };
 
@@ -107,7 +107,7 @@ export function shellQuote(value: string): string {
 function assertSafeIdentifier(value: string, label: string, pattern = /^[a-zA-Z0-9_-]{1,64}$/): string {
   if (!pattern.test(value)) {
     throw new ProviderError('PROVIDER_INVALID_REQUEST', `Invalid ${label}: "${value}".`, {
-      providerCode: ProviderCode.DATABASEMART_VPS,
+      providerCode: ProviderCode.ORBIT_CLOUD,
       retryable: false,
     });
   }
@@ -160,7 +160,7 @@ function mapDockerState(state: string): DeploymentStatus {
 }
 
 export class DatabaseMartVpsAdapter implements DatabaseProvider {
-  readonly code = ProviderCode.DATABASEMART_VPS;
+  readonly code = ProviderCode.ORBIT_CLOUD;
   readonly capabilities = DATABASEMART_VPS_CAPABILITIES;
 
   private readonly sshPort: number;
@@ -176,7 +176,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
     private readonly now: () => number = () => Date.now(),
   ) {
     if (!creds.host?.trim() || !creds.username?.trim()) {
-      throw new ProviderError('PROVIDER_UNCONFIGURED', 'Database Mart VPS host and username are required.', {
+      throw new ProviderError('PROVIDER_UNCONFIGURED', 'Dedicated node host and username are required.', {
         providerCode: this.code,
         retryable: false,
       });
@@ -184,7 +184,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
     if (!creds.password?.trim() && !creds.privateKey?.trim()) {
       throw new ProviderError(
         'PROVIDER_UNCONFIGURED',
-        'Provide either an SSH password or an SSH privateKey for Database Mart VPS.',
+        'Provide either an SSH password or an SSH privateKey for Database Orbit Cloud.',
         { providerCode: this.code, retryable: false },
       );
     }
@@ -211,7 +211,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
         settled = true;
         conn.end();
         reject(
-          new ProviderError('PROVIDER_TIMEOUT', 'SSH command to Database Mart VPS timed out.', {
+          new ProviderError('PROVIDER_TIMEOUT', 'SSH command to Database Orbit Cloud node timed out.', {
             providerCode: this.code,
             retryable: true,
           }),
@@ -233,8 +233,8 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
           new ProviderError(
             isAuth ? 'PROVIDER_AUTH_FAILED' : 'PROVIDER_UNAVAILABLE',
             isAuth
-              ? 'SSH authentication failed on Database Mart VPS. Verify username and password/privateKey.'
-              : `Could not reach Database Mart VPS (${this.creds.host}:${this.sshPort}): ${err.message}`,
+              ? 'SSH authentication failed on Database Orbit Cloud node. Verify username and password/privateKey.'
+              : `Could not reach Database Orbit Cloud node (${this.creds.host}:${this.sshPort}): ${err.message}`,
             { providerCode: this.code, retryable: !isAuth, providerDetail: err.message },
           ),
         );
@@ -299,7 +299,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
     try {
       const out = await this.runOrThrow(
         `docker info --format '{{.ServerVersion}}|{{.NCPU}}|{{.MemTotal}}|{{.ContainersRunning}}' && df -BG --output=avail / | tail -1`,
-        'Docker check failed on Database Mart VPS (run setup-databasemart-vps.sh first)',
+        'Docker check failed on dedicated server (run the bootstrap script first)',
         15_000,
       );
       const lines = out.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
@@ -309,7 +309,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
       return {
         status: 'HEALTHY',
         latencyMs: this.now() - start,
-        message: `Connected to Database Mart VPS (${this.publicHost}) · Docker ${dockerVersion || 'ready'} · ${ncpu || '?'} CPU / ${memGb} GB RAM / ${freeDisk} free disk · ${running || '0'} active containers`,
+        message: `Connected to Database Orbit Cloud (${this.publicHost}) · Docker ${dockerVersion || 'ready'} · ${ncpu || '?'} CPU / ${memGb} GB RAM / ${freeDisk} free disk · ${running || '0'} active containers`,
         checkedAt: new Date(this.now()),
       };
     } catch (err) {
@@ -406,7 +406,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
       shellQuote(image),
     ].join(' ');
 
-    await this.runOrThrow(runCmd, `Failed to launch ${request.engine} container on Database Mart VPS`, 120_000);
+    await this.runOrThrow(runCmd, `Failed to launch ${request.engine} container on Database Orbit Cloud`, 120_000);
 
     // Confirm real database engine readiness inside the container (up to 35s)
     const readinessCmd =
@@ -551,7 +551,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
       const limits = resolveTierLimits(changes.tier);
       await this.runOrThrow(
         `docker update --cpus=${shellQuote(limits.cpus)} --memory=${limits.memoryMb}m --memory-swap=${limits.memoryMb * 2}m ${shellQuote(cid)}`,
-        `Failed to resize ${cid} on Database Mart VPS`,
+        `Failed to resize ${cid} on Database Orbit Cloud`,
         20_000,
       );
     }
@@ -592,7 +592,7 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
     const collectedAt = new Date(this.now());
     return {
       collectedAt,
-      source: 'Database Mart VPS (Docker Live Telemetry)',
+      source: 'Database Orbit Cloud (Live Telemetry)',
       storageUsedBytes,
       metrics: [
         { name: 'cpu_utilization', unit: 'percent', value: cpuVal, timestamp: collectedAt },
@@ -621,8 +621,8 @@ export class DatabaseMartVpsAdapter implements DatabaseProvider {
       username: info.username,
       uri,
       notes: [
-        'Replace <PASSWORD> with your instance credentials (or copy the masked connection string in the Connect modal).',
-        `Hosted on dedicated Database Orbit VPS infrastructure (${info.region}).`,
+        'Replace <PASSWORD> with your instance credentials (or click Reveal Password in the Connect modal).',
+        `Hosted on dedicated Database Orbit Cloud infrastructure (${info.region}).`,
       ],
     };
   }

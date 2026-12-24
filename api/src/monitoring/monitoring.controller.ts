@@ -43,7 +43,7 @@ export class MonitoringController {
     }
     const redis = await this.queue.checkHealth();
     const [providers, incidents] = await Promise.all([
-      this.prisma.provider.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.provider.findMany({ where: { isEnabled: true }, orderBy: { name: 'asc' } }),
       this.prisma.statusIncident.findMany({ orderBy: { startedAt: 'desc' }, take: 25 }),
     ]);
 
@@ -76,7 +76,7 @@ export class MonitoringController {
     );
 
     const components = [
-      { key: 'api', name: 'Cloudbase Control Plane API', status: 'OPERATIONAL', lastCheckedAt: new Date().toISOString() },
+      { key: 'api', name: 'Database Orbit Control Plane API', status: 'OPERATIONAL', lastCheckedAt: new Date().toISOString() },
       { key: 'database', name: 'Control Plane Database', status: dbStatus, lastCheckedAt: new Date().toISOString() },
       {
         key: 'queue',

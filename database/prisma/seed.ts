@@ -85,9 +85,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.micro', estimatedMonthlyCostCents: 1300, storageGb: 20 },
@@ -113,9 +113,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 25, transferPerGbCents: 8, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M20', estimatedMonthlyCostCents: 14000, storageGb: 20 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'small', estimatedMonthlyCostCents: 1500, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.small', estimatedMonthlyCostCents: 2600, storageGb: 50 },
@@ -141,9 +141,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 20, transferPerGbCents: 7, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M30', estimatedMonthlyCostCents: 38000, storageGb: 40 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'medium', estimatedMonthlyCostCents: 6000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.large', estimatedMonthlyCostCents: 14000, storageGb: 100 },
@@ -169,9 +169,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 15, transferPerGbCents: 6, extraInstanceCents: 1200 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M40', estimatedMonthlyCostCents: 76000, storageGb: 80 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'large', estimatedMonthlyCostCents: 11000, storageGb: 8 },
       { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.xlarge', estimatedMonthlyCostCents: 28000, storageGb: 200 },
@@ -226,9 +226,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
     ],
@@ -261,9 +261,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'databasemart-vps', engine: 'POSTGRESQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
-      { providerCode: 'databasemart-vps', engine: 'MYSQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
-      { providerCode: 'databasemart-vps', engine: 'MONGODB', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
       { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
       { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
     ],
@@ -285,7 +285,7 @@ async function seedPlans(): Promise<void> {
       overageRates: plan.overageRates as never,
       providerMappings: plan.providerMappings as never,
     };
-    // Existing plans keep admin-edited pricing: only create when missing, and backfill Database Mart VPS mappings.
+    // Existing plans keep admin-edited pricing: only create when missing, and normalize Orbit Cloud mappings.
     const existing = await prisma.subscriptionPlan.findUnique({ where: { code: plan.code } });
     if (!existing) {
       await prisma.subscriptionPlan.create({
@@ -293,18 +293,24 @@ async function seedPlans(): Promise<void> {
       });
     } else {
       const existingMappings = (existing.providerMappings as unknown as ProviderPlanMapping[]) ?? [];
-      const hasDmvps = existingMappings.some((m) => m.providerCode === ProviderCode.DATABASEMART_VPS);
-      const dmvpsDefaults = plan.providerMappings.filter((m) => m.providerCode === ProviderCode.DATABASEMART_VPS);
+      const hadLegacyCode = existingMappings.some((m) => m.providerCode === 'databasemart-vps');
+      const normalized = existingMappings.map((m) =>
+        m.providerCode === 'databasemart-vps' ? { ...m, providerCode: ProviderCode.ORBIT_CLOUD } : m,
+      );
+      const hasOrbitCloud = normalized.some((m) => m.providerCode === ProviderCode.ORBIT_CLOUD);
+      const orbitDefaults = plan.providerMappings.filter((m) => m.providerCode === ProviderCode.ORBIT_CLOUD);
       const needsCopyRefresh = /auto-?pay/i.test(existing.name);
-      if (needsCopyRefresh || (!hasDmvps && dmvpsDefaults.length > 0)) {
+      if (needsCopyRefresh || hadLegacyCode || (!hasOrbitCloud && orbitDefaults.length > 0)) {
         await prisma.subscriptionPlan.update({
           where: { id: existing.id },
           data: {
             ...(needsCopyRefresh
               ? { name: plan.name, description: plan.description, entitlements: plan.entitlements as never }
               : {}),
-            ...(!hasDmvps && dmvpsDefaults.length > 0
-              ? { providerMappings: [...dmvpsDefaults, ...existingMappings] as never }
+            ...(hadLegacyCode || (!hasOrbitCloud && orbitDefaults.length > 0)
+              ? {
+                  providerMappings: (hasOrbitCloud ? normalized : [...orbitDefaults, ...normalized]) as never,
+                }
               : {}),
           },
         });
@@ -317,9 +323,9 @@ const PRODUCT_SEEDS = [
   {
     code: 'database',
     name: 'Database Orbit Managed Databases',
-    tagline: 'Managed PostgreSQL, MySQL and MongoDB databases on Database Mart VPS infrastructure.',
+    tagline: 'Managed PostgreSQL 16, MySQL 8.0 and MongoDB 7 databases on Database Orbit Cloud.',
     sortOrder: 1,
-    providerCodes: ['databasemart-vps', 'mongodb-atlas', 'supabase', 'aws-rds'],
+    providerCodes: ['orbit-cloud'],
     features: [
       ['Database provisioning', null],
       ['Database instance management', null],
@@ -334,54 +340,53 @@ const PRODUCT_SEEDS = [
   {
     code: 'mongodb',
     name: 'Database Orbit MongoDB',
-    tagline: 'Managed MongoDB 7 deployments on dedicated Database Mart VPS nodes.',
+    tagline: 'Managed MongoDB 7 deployments on dedicated Database Orbit Cloud nodes.',
     sortOrder: 2,
-    providerCodes: ['databasemart-vps', 'mongodb-atlas'],
+    providerCodes: ['orbit-cloud'],
     features: [
       ['Cluster provisioning', null],
       ['Cluster configuration', 'supportsUpdate'],
       ['Database user management', 'supportsDatabaseUsers'],
-      ['Network access management', 'supportsNetworkAccessRules'],
       ['Connection string retrieval', null],
       ['Cluster monitoring', 'supportsMetrics'],
-      ['Backup management where supported', 'supportsManualBackup'],
+      ['Backup management', 'supportsManualBackup'],
       ['Deployment management', null],
     ],
   },
   {
     code: 'postgresql',
     name: 'Database Orbit PostgreSQL',
-    tagline: 'Managed PostgreSQL 16 and MySQL 8.0 on dedicated Database Mart VPS nodes.',
+    tagline: 'Managed PostgreSQL 16 and MySQL 8.0 on dedicated Database Orbit Cloud nodes.',
     sortOrder: 3,
-    providerCodes: ['databasemart-vps', 'supabase', 'aws-rds'],
+    providerCodes: ['orbit-cloud'],
     features: [
-      ['PostgreSQL project provisioning', null],
+      ['PostgreSQL & MySQL provisioning', null],
       ['Database access management', null],
       ['Connection details', null],
       ['Database monitoring', 'supportsMetrics'],
-      ['Backup configuration where supported', 'supportsBackupRestore'],
+      ['Backup & restore management', 'supportsBackupRestore'],
       ['Project management', null],
     ],
   },
   {
     code: 'backend',
     name: 'Database Orbit Backend',
-    tagline: 'Managed backend database infrastructure on Database Mart VPS and supported integrations.',
+    tagline: 'Dedicated SQL & NoSQL database infrastructure built for modern APIs and applications.',
     sortOrder: 4,
-    providerCodes: ['databasemart-vps', 'supabase'],
+    providerCodes: ['orbit-cloud'],
     features: [
-      ['Database services', null],
-      ['Authentication integration', 'supportsAuthIntegration'],
-      ['API infrastructure', null],
-      ['Realtime services where supported', 'supportsRealtime'],
-      ['File storage integration', 'supportsObjectStorage'],
-      ['Backend project management', null],
+      ['Dedicated database services', null],
+      ['Scoped API keys & RBAC', null],
+      ['Connection management', null],
+      ['Live metrics & monitoring', 'supportsMetrics'],
+      ['On-demand backups & restores', 'supportsBackupRestore'],
+      ['Workspace management', null],
     ],
   },
   {
     code: 'storage',
     name: 'Database Orbit Storage',
-    tagline: 'S3-compatible object storage on Cloudflare R2.',
+    tagline: 'S3-compatible object storage with presigned access and usage metering.',
     sortOrder: 5,
     providerCodes: ['cloudflare-r2'],
     features: [
@@ -397,11 +402,11 @@ const PRODUCT_SEEDS = [
   {
     code: 'enterprise',
     name: 'Database Orbit Enterprise',
-    tagline: 'Enterprise infrastructure management.',
+    tagline: 'Dedicated enterprise database infrastructure and custom resource allocations.',
     sortOrder: 6,
-    providerCodes: ['databasemart-vps', 'mongodb-atlas', 'supabase', 'aws-rds', 'cloudflare-r2'],
+    providerCodes: ['orbit-cloud'],
     features: [
-      ['Multiple infrastructure deployments', null],
+      ['Multiple isolated deployments', null],
       ['Organization management', null],
       ['Advanced permissions', null],
       ['Dedicated infrastructure options', null],
@@ -442,8 +447,8 @@ interface ProviderSeed {
 
 const PROVIDER_SEEDS: ProviderSeed[] = [
   {
-    code: ProviderCode.DATABASEMART_VPS,
-    name: 'Database Mart VPS',
+    code: ProviderCode.ORBIT_CLOUD,
+    name: 'Database Orbit Cloud',
     kind: 'DATABASE',
     supportedProducts: ['database', 'mongodb', 'postgresql', 'backend', 'enterprise'],
     regions: [
@@ -453,15 +458,15 @@ const PROVIDER_SEEDS: ProviderSeed[] = [
       ['eu-west', 'EU West (London)', 'eu-west'],
     ],
     capabilities: {
-      supportsCreate: [true, 'Provisions isolated PostgreSQL 16, MySQL 8.0, and MongoDB 7 containers on your Database Mart Linux VPS.'],
+      supportsCreate: [true, 'Provisions isolated PostgreSQL 16, MySQL 8.0, and MongoDB 7 instances on Database Orbit Cloud.'],
       supportsDelete: [true],
-      supportsUpdate: [true, 'Live CPU and memory quota resizing via Docker.'],
-      supportsMetrics: [true, 'Live CPU, memory, process count, and disk usage via Docker telemetry.'],
+      supportsUpdate: [true, 'Live CPU and memory quota resizing.'],
+      supportsMetrics: [true, 'Live CPU, memory, active process, and disk telemetry.'],
       supportsManualBackup: [true, 'On-demand compressed pg_dump / mysqldump / mongodump archives.'],
       supportsBackupRestore: [true, 'In-place restore from compressed snapshots.'],
-      supportsPointInTimeRecovery: [false, 'Scheduled/manual snapshots are supported; continuous WAL archiving is optional.'],
+      supportsPointInTimeRecovery: [false, 'On-demand and scheduled snapshots are supported.'],
       supportsDatabaseUsers: [true, 'Full database user creation and deletion across PostgreSQL, MySQL, and MongoDB.'],
-      supportsNetworkAccessRules: [false, 'Managed at the VPS firewall (UFW) level.'],
+      supportsNetworkAccessRules: [false, 'Managed at the infrastructure firewall level.'],
       supportsCredentialRotation: [true, 'Live password rotation inside the database engine.'],
     },
   },
@@ -566,25 +571,45 @@ const PROVIDER_SEEDS: ProviderSeed[] = [
 ];
 
 async function seedProviders(): Promise<void> {
+  // Migrate any legacy databasemart-vps row to white-labeled orbit-cloud cleanly
+  const legacyVps = await prisma.provider.findUnique({ where: { code: 'databasemart-vps' } });
+  const existingOrbit = await prisma.provider.findUnique({ where: { code: ProviderCode.ORBIT_CLOUD } });
+  if (legacyVps && !existingOrbit) {
+    await prisma.provider.update({
+      where: { id: legacyVps.id },
+      data: { code: ProviderCode.ORBIT_CLOUD, name: 'Database Orbit Cloud', isEnabled: true },
+    });
+  } else if (legacyVps && existingOrbit) {
+    const instCount = await prisma.databaseInstance.count({ where: { providerId: legacyVps.id } });
+    if (instCount === 0) {
+      await prisma.providerCredential.deleteMany({ where: { providerId: legacyVps.id } });
+      await prisma.providerRegion.deleteMany({ where: { providerId: legacyVps.id } });
+      await prisma.providerCapability.deleteMany({ where: { providerId: legacyVps.id } });
+      await prisma.provider.delete({ where: { id: legacyVps.id } });
+    } else {
+      await prisma.provider.update({ where: { id: legacyVps.id }, data: { isEnabled: false } });
+    }
+  }
+
   for (const p of PROVIDER_SEEDS) {
-    const isPrimaryVps = p.code === ProviderCode.DATABASEMART_VPS;
+    const isPrimary = p.code === ProviderCode.ORBIT_CLOUD;
     const provider = await prisma.provider.upsert({
       where: { code: p.code },
       // Never touch healthStatus / credentials of an existing provider.
-      // Enable Database Mart VPS as the primary provider; keep unconfigured third-party DB providers disabled unless configured.
+      // Enable Database Orbit Cloud as the primary provider; keep unconfigured third-party providers disabled.
       update: { name: p.name, kind: p.kind, supportedProducts: p.supportedProducts },
       create: {
         code: p.code,
         name: p.name,
         kind: p.kind,
         supportedProducts: p.supportedProducts,
-        isEnabled: isPrimaryVps,
+        isEnabled: isPrimary,
         healthStatus: 'UNCONFIGURED',
       },
     });
-    if (isPrimaryVps && !provider.isEnabled) {
+    if (isPrimary && !provider.isEnabled) {
       await prisma.provider.update({ where: { id: provider.id }, data: { isEnabled: true } });
-    } else if (!isPrimaryVps && p.kind === 'DATABASE' && provider.isEnabled) {
+    } else if (!isPrimary && provider.isEnabled) {
       const hasCreds = await prisma.providerCredential.count({ where: { providerId: provider.id, isActive: true } });
       if (hasCreds === 0) {
         await prisma.provider.update({ where: { id: provider.id }, data: { isEnabled: false } });
