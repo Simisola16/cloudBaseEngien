@@ -256,6 +256,53 @@ export class BillingService {
   }
 
   /**
+   * Resolves the authoritative USD charge amount for an organization + plan + interval.
+   * Honors any admin-assigned customPriceCents on the organization's subscription (including
+   * Custom / Enterprise plans), otherwise falls back to the standard retail interval price.
+   */
+  private async resolveEffectivePlanPriceCents(
+    organizationId: string,
+    plan: {
+      id: string;
+      monthlyPriceCents: number | null;
+      dailyPriceCents: number | null;
+      weeklyPriceCents: number | null;
+      annualDiscountPercent: unknown;
+      isCustomPricing: boolean;
+    },
+    interval: PayPalBillingInterval,
+  ): Promise<{ amountCents: number; customPriceCents: number | null }> {
+    const assignedSub = await this.prisma.subscription.findFirst({
+      where: { organizationId, planId: plan.id, customPriceCents: { not: null } },
+      orderBy: { updatedAt: 'desc' },
+    });
+    if (assignedSub?.customPriceCents != null) {
+      return { amountCents: assignedSub.customPriceCents, customPriceCents: assignedSub.customPriceCents };
+    }
+    if (plan.isCustomPricing) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Custom and Enterprise plans require an administrator-assigned quote before checkout.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+    const priced = priceForInterval(
+      {
+        monthlyPriceCents: plan.monthlyPriceCents,
+        dailyPriceCents: plan.dailyPriceCents,
+        weeklyPriceCents: plan.weeklyPriceCents,
+        annualDiscountPercent: Number(plan.annualDiscountPercent),
+        isCustomPricing: false,
+      },
+      interval,
+    );
+    if (priced.amountCents === null || priced.amountCents <= 0) {
+      throw new AppError('VALIDATION_FAILED', 'Plan pricing is not configured for this billing interval.', HttpStatus.BAD_REQUEST);
+    }
+    return { amountCents: priced.amountCents, customPriceCents: null };
+  }
+
+  /**
    * Creates an authoritative server-side PayPal Orders v2 checkout order for embedded Card Fields & PayPal Buttons.
    */
   async createPayPalOrder(params: {
@@ -270,23 +317,10 @@ export class BillingService {
     if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
-    if (plan.isCustomPricing) {
-      throw new AppError('VALIDATION_FAILED', 'Enterprise plans require contacting sales.', HttpStatus.BAD_REQUEST);
+    const { amountCents } = await this.resolveEffectivePlanPriceCents(params.organizationId, plan, params.interval);
+    if (amountCents <= 0) {
+      throw new AppError('VALIDATION_FAILED', 'Complimentary ($0) custom plans do not require card checkout.', HttpStatus.BAD_REQUEST);
     }
-    const priced = priceForInterval(
-      {
-        monthlyPriceCents: plan.monthlyPriceCents,
-        dailyPriceCents: plan.dailyPriceCents,
-        weeklyPriceCents: plan.weeklyPriceCents,
-        annualDiscountPercent: Number(plan.annualDiscountPercent),
-        isCustomPricing: false,
-      },
-      params.interval,
-    );
-    if (priced.amountCents === null || priced.amountCents <= 0) {
-      throw new AppError('VALIDATION_FAILED', 'Plan pricing is not configured for this billing interval.', HttpStatus.BAD_REQUEST);
-    }
-    const amountCents = priced.amountCents;
     const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
     const customId = buildCloudbaseTxRef(params.organizationId, plan.code, params.interval, nonce);
     const intervalLabel =
@@ -364,17 +398,8 @@ export class BillingService {
     if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
-    const expectedPrice = priceForInterval(
-      {
-        monthlyPriceCents: plan.monthlyPriceCents,
-        dailyPriceCents: plan.dailyPriceCents,
-        weeklyPriceCents: plan.weeklyPriceCents,
-        annualDiscountPercent: Number(plan.annualDiscountPercent),
-        isCustomPricing: plan.isCustomPricing,
-      },
-      interval,
-    );
-    if (expectedPrice.amountCents !== null && captured.amountCents < expectedPrice.amountCents) {
+    const { amountCents: expectedAmountCents } = await this.resolveEffectivePlanPriceCents(organizationId, plan, interval);
+    if (expectedAmountCents > 0 && captured.amountCents < expectedAmountCents) {
       throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the required plan price.', HttpStatus.PAYMENT_REQUIRED);
     }
 
@@ -540,6 +565,9 @@ export class BillingService {
       orderBy: { createdAt: 'desc' },
     });
 
+    const keepCustomPrice =
+      existingSub && existingSub.planId === plan.id ? existingSub.customPriceCents : null;
+
     const subscription = existingSub
       ? await this.prisma.subscription.update({
           where: { id: existingSub.id },
@@ -552,6 +580,7 @@ export class BillingService {
             currentPeriodStart: params.periodStart,
             currentPeriodEnd: periodEnd,
             autoRenew: true,
+            customPriceCents: keepCustomPrice,
             ...(params.paymentMethodId ? { paymentMethodId: params.paymentMethodId } : {}),
             lastAutoChargeAt: params.periodStart,
             lastAutoChargeError: null,
@@ -1126,20 +1155,15 @@ export class BillingService {
     }
 
     const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: params.planCode } });
-    if (!plan || !plan.isActive || plan.isCustomPricing) {
+    if (!plan || !plan.isActive) {
       throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
     }
-    const priced = priceForInterval(
-      {
-        monthlyPriceCents: plan.monthlyPriceCents,
-        dailyPriceCents: plan.dailyPriceCents,
-        weeklyPriceCents: plan.weeklyPriceCents,
-        annualDiscountPercent: Number(plan.annualDiscountPercent),
-        isCustomPricing: false,
-      },
+    const { amountCents: resolvedAmountCents } = await this.resolveEffectivePlanPriceCents(
+      params.organizationId,
+      plan,
       params.interval,
     );
-    if (!priced.amountCents || priced.amountCents <= 0) {
+    if (!resolvedAmountCents || resolvedAmountCents <= 0) {
       throw new AppError('VALIDATION_FAILED', 'Invalid plan amount for this interval.', HttpStatus.BAD_REQUEST);
     }
 
@@ -1150,7 +1174,7 @@ export class BillingService {
     const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
     const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
       vaultTokenId: pm.vaultTokenId,
-      amountCents: priced.amountCents,
+      amountCents: resolvedAmountCents,
       description: `Database Orbit ${plan.name} (${params.interval} USD)`,
       customId,
       idempotencyKey,
@@ -1168,7 +1192,7 @@ export class BillingService {
           requiresAction: true,
           orderId: charged.orderId,
           payerActionUrl: charged.payerActionUrl,
-          amountCents: priced.amountCents,
+          amountCents: resolvedAmountCents,
           currency: 'USD',
         };
       }

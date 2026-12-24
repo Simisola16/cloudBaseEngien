@@ -70,6 +70,10 @@ const envSchema = z.object({
 
   EMAIL_PROVIDER_API_KEY: optionalString,
   EMAIL_FROM: z.preprocess(empty, z.string().default('Database Orbit Billing <billing@databaseorbit.com>')),
+  ADMIN_NOTIFICATION_EMAILS: z.preprocess(
+    empty,
+    z.string().default('olamilekanmuhayad@yahoo.com,villagecoders7@gmail.com'),
+  ),
   SMTP_HOST: optionalString,
   SMTP_PORT: z.preprocess(empty, z.coerce.number().int().positive().default(587)),
   SMTP_USER: optionalString,
@@ -119,6 +123,7 @@ export interface CloudbaseConfig {
   email: {
     apiKey?: string;
     from: string;
+    adminNotificationEmails: string[];
     smtp?: { host: string; port: number; user?: string; pass?: string; secure: boolean };
   };
   otlpEndpoint?: string;
@@ -249,6 +254,9 @@ export function loadConfig(source: Record<string, string | undefined> = process.
     email: {
       apiKey: e.EMAIL_PROVIDER_API_KEY,
       from: e.EMAIL_FROM,
+      adminNotificationEmails: e.ADMIN_NOTIFICATION_EMAILS.split(',')
+        .map((s) => s.trim().toLowerCase())
+        .filter(Boolean),
       smtp: e.SMTP_HOST
         ? {
             host: e.SMTP_HOST,

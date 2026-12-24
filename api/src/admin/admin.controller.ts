@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Que
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { annualPriceCents, buildPaginationMeta, normalizePagination, planInputSchema, UserRole } from '@cloudbase/shared';
-import { estimateMargin, ledgerKey, priceForInterval } from '@cloudbase/billing';
+import { billingIntervalDurationMs, estimateMargin, ledgerKey, priceForInterval, type PayPalBillingInterval } from '@cloudbase/billing';
 import { sanitizePlainText } from '@cloudbase/security';
 import {
   CurrentAuth,
@@ -21,6 +21,7 @@ import { paginated } from '../common/envelope';
 import { computePresenceStatus } from '../presence/presence.service';
 import { BillingService } from '../billing/billing.service';
 import { EmailService } from '../notifications/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { ProvisioningService } from '../provisioning/provisioning.service';
 
 @ApiTags('Admin')
@@ -36,6 +37,7 @@ export class AdminController {
     private readonly audit: AuditService,
     private readonly billingService: BillingService,
     private readonly emailService: EmailService,
+    private readonly notifications: NotificationsService,
     private readonly provisioning: ProvisioningService,
   ) {}
 
@@ -790,10 +792,223 @@ export class AdminController {
   @RequirePermissions('admin:read')
   async listSubscriptions() {
     return this.prisma.subscription.findMany({
-      include: { organization: { select: { name: true, slug: true } }, plan: { select: { code: true, name: true, monthlyPriceCents: true } } },
-      orderBy: { createdAt: 'desc' },
-      take: 100,
+      include: {
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            slug: true,
+            billingEmail: true,
+            owner: { select: { name: true, email: true } },
+          },
+        },
+        plan: {
+          select: {
+            code: true,
+            name: true,
+            monthlyPriceCents: true,
+            dailyPriceCents: true,
+            weeklyPriceCents: true,
+            isCustomPricing: true,
+          },
+        },
+      },
+      orderBy: { updatedAt: 'desc' },
+      take: 200,
     });
+  }
+
+  /**
+   * Assign a custom-priced plan directly to any client organization.
+   * Admin can enter any USD price (including $0 complimentary or custom enterprise figures),
+   * pick the billing interval, and choose either AWAITING_PAYMENT (client checks out via card)
+   * or ACTIVE_NOW (activates immediately). Automatically emails the client.
+   */
+  @Post('subscriptions/assign')
+  @RequirePermissions('admin:write')
+  async assignClientPlan(
+    @CurrentAuth() auth: AuthContext,
+    @Body()
+    body: {
+      organizationId: string;
+      planCode?: string;
+      customPriceCents: number;
+      interval?: 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'ANNUAL';
+      activationMode?: 'AWAITING_PAYMENT' | 'ACTIVE_NOW';
+      note?: string;
+      sendEmail?: boolean;
+    },
+    @Req() req: AuthedRequest,
+  ) {
+    const orgId = body?.organizationId?.trim();
+    if (!orgId) {
+      throw new AppError('VALIDATION_FAILED', 'Client organizationId is required.', HttpStatus.BAD_REQUEST);
+    }
+    const rawPriceCents = Number(body?.customPriceCents);
+    if (!Number.isFinite(rawPriceCents) || rawPriceCents < 0 || rawPriceCents > 100_000_000) {
+      throw new AppError('VALIDATION_FAILED', 'Enter a valid USD price (>= $0.00).', HttpStatus.BAD_REQUEST);
+    }
+    const customPriceCents = Math.round(rawPriceCents);
+    const interval: PayPalBillingInterval =
+      body?.interval === 'DAILY' || body?.interval === 'WEEKLY' || body?.interval === 'ANNUAL' || body?.interval === 'MONTHLY'
+        ? body.interval
+        : 'MONTHLY';
+    const activationMode =
+      customPriceCents === 0 ? 'ACTIVE_NOW' : body?.activationMode === 'ACTIVE_NOW' ? 'ACTIVE_NOW' : 'AWAITING_PAYMENT';
+    const planCode = body?.planCode?.trim() || 'custom-assigned';
+    const note = body?.note ? sanitizePlainText(body.note, 1500) : undefined;
+
+    const org = await this.prisma.organization.findUnique({
+      where: { id: orgId },
+      include: { owner: { select: { id: true, name: true, email: true } } },
+    });
+    if (!org || org.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Client organization not found.', HttpStatus.NOT_FOUND);
+    }
+
+    let plan = await this.prisma.subscriptionPlan.findUnique({ where: { code: planCode } });
+    if (!plan && planCode === 'custom-assigned') {
+      plan = await this.prisma.subscriptionPlan.create({
+        data: {
+          code: 'custom-assigned',
+          name: 'Custom Plan',
+          description: 'Tailored USD infrastructure plan assigned directly by Database Orbit administration.',
+          monthlyPriceCents: null,
+          annualDiscountPercent: 0,
+          isCustomPricing: true,
+          isActive: true,
+          isPublic: false,
+          sortOrder: 6,
+          entitlements: {
+            maxDatabaseInstances: null,
+            includedStorageGb: null,
+            includedTransferGb: null,
+            features: [
+              'Custom admin-negotiated USD pricing',
+              'Dedicated Database Orbit Cloud instances',
+              'PostgreSQL 16, MySQL 8.0 & MongoDB 7 support',
+              'Automated backups & live resource telemetry',
+              'Priority engineering support & PDF invoicing',
+            ],
+            backups: 'CUSTOM',
+            monitoring: 'CUSTOM',
+            support: 'ENTERPRISE',
+            teamCollaboration: true,
+            highAvailabilityOptions: true,
+          } as never,
+          overageRates: { storagePerGbCents: 0, transferPerGbCents: 0, extraInstanceCents: 0 } as never,
+          providerMappings: [
+            { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+            { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+            { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+          ] as never,
+        },
+      });
+    }
+    if (!plan) {
+      throw new AppError('NOT_FOUND', `Plan "${planCode}" not found.`, HttpStatus.NOT_FOUND);
+    }
+
+    const now = new Date();
+    const periodEnd = new Date(now.getTime() + billingIntervalDurationMs(interval));
+    const nextStatus = activationMode === 'ACTIVE_NOW' ? 'ACTIVE' : 'INCOMPLETE';
+
+    const existingSub = await this.prisma.subscription.findFirst({
+      where: { organizationId: org.id },
+      orderBy: { createdAt: 'desc' },
+    });
+
+    const subscription = existingSub
+      ? await this.prisma.subscription.update({
+          where: { id: existingSub.id },
+          data: {
+            planId: plan.id,
+            status: nextStatus,
+            interval,
+            customPriceCents,
+            paymentProvider: activationMode === 'ACTIVE_NOW' && customPriceCents === 0 ? 'ADMIN_GRANT' : 'PAYPAL',
+            currentPeriodStart: activationMode === 'ACTIVE_NOW' ? now : existingSub.currentPeriodStart,
+            currentPeriodEnd: activationMode === 'ACTIVE_NOW' ? periodEnd : existingSub.currentPeriodEnd,
+            autoRenew: activationMode === 'AWAITING_PAYMENT',
+            cancelAtPeriodEnd: false,
+            canceledAt: null,
+            pastDueSince: null,
+            paymentRetryCount: 0,
+          },
+          include: {
+            organization: { select: { id: true, name: true, billingEmail: true, owner: { select: { name: true, email: true } } } },
+            plan: true,
+          },
+        })
+      : await this.prisma.subscription.create({
+          data: {
+            organizationId: org.id,
+            planId: plan.id,
+            status: nextStatus,
+            interval,
+            customPriceCents,
+            paymentProvider: activationMode === 'ACTIVE_NOW' && customPriceCents === 0 ? 'ADMIN_GRANT' : 'PAYPAL',
+            currentPeriodStart: activationMode === 'ACTIVE_NOW' ? now : null,
+            currentPeriodEnd: activationMode === 'ACTIVE_NOW' ? periodEnd : null,
+            autoRenew: activationMode === 'AWAITING_PAYMENT',
+          },
+          include: {
+            organization: { select: { id: true, name: true, billingEmail: true, owner: { select: { name: true, email: true } } } },
+            plan: true,
+          },
+        });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      organizationId: org.id,
+      action: 'admin.subscription.assigned',
+      resourceType: 'Subscription',
+      resourceId: subscription.id,
+      metadata: { planCode: plan.code, customPriceCents, interval, activationMode },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    const formattedUsd = `$${(customPriceCents / 100).toFixed(2)} USD/${interval.toLowerCase()}`;
+    await this.notifications.create({
+      organizationId: org.id,
+      userId: org.owner?.id,
+      type: 'billing.custom_plan_assigned',
+      title:
+        activationMode === 'ACTIVE_NOW'
+          ? `Custom ${plan.name} (${formattedUsd}) activated`
+          : `Custom ${plan.name} (${formattedUsd}) assigned`,
+      body:
+        note ||
+        (activationMode === 'ACTIVE_NOW'
+          ? `Your workspace "${org.name}" has been assigned an active ${plan.name} at ${formattedUsd}.`
+          : `An administrator assigned a custom ${plan.name} (${formattedUsd}) to "${org.name}". Open Billing to activate.`),
+      metadata: { subscriptionId: subscription.id, planCode: plan.code, customPriceCents, interval },
+      sendEmail: false,
+    });
+
+    const recipient = org.billingEmail || org.owner?.email;
+    let emailResult: unknown = null;
+    if (body?.sendEmail !== false && recipient) {
+      emailResult = await this.emailService
+        .sendCustomPlanAssignedEmail({
+          to: recipient,
+          clientName: org.owner?.name,
+          organizationName: org.name,
+          planName: plan.name,
+          amountCents: customPriceCents,
+          interval,
+          activatedNow: activationMode === 'ACTIVE_NOW',
+          periodEndDate:
+            activationMode === 'ACTIVE_NOW'
+              ? periodEnd.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' })
+              : undefined,
+          note,
+        })
+        .catch((err) => ({ sent: false, message: (err as Error).message }));
+    }
+
+    return { subscription, emailResult };
   }
 
   @Get('payments')
@@ -1012,6 +1227,7 @@ export class AdminController {
     const msg = await this.prisma.supportMessage.create({
       data: { ticketId: id, authorId: auth.userId, body: text, isInternal: Boolean(body.isInternal) },
     });
+    let emailResult: { sent: boolean; recipient?: string; message?: string } | null = null;
     if (!body.isInternal) {
       const ticket = await this.prisma.supportTicket.update({
         where: { id },
@@ -1019,7 +1235,7 @@ export class AdminController {
         include: { createdBy: { select: { name: true, email: true } } },
       });
       if (ticket.createdBy?.email) {
-        void this.emailService
+        emailResult = await this.emailService
           .sendSupportTicketReplyEmail({
             to: ticket.createdBy.email,
             name: ticket.createdBy.name || 'Customer',
@@ -1028,10 +1244,10 @@ export class AdminController {
             replyAuthor: auth.name || 'Database Orbit Support',
             replyBody: text,
           })
-          .catch(() => {});
+          .catch((err) => ({ sent: false, recipient: ticket.createdBy.email, message: (err as Error).message }));
       }
     }
-    return msg;
+    return { ...msg, emailResult };
   }
 
   @Post('email/test')
@@ -1083,6 +1299,84 @@ export class AdminController {
   @RequirePermissions('admin:read')
   async listLeads() {
     return this.prisma.contactSalesLead.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+  }
+
+  @Get('leads/:id')
+  @RequirePermissions('admin:read')
+  async getLead(@Param('id') id: string) {
+    const lead = await this.prisma.contactSalesLead.findUnique({ where: { id } });
+    if (!lead) throw new AppError('NOT_FOUND', 'Inquiry not found.', HttpStatus.NOT_FOUND);
+    const replies = await this.prisma.auditLog.findMany({
+      where: { action: 'admin.lead.replied', resourceType: 'ContactSalesLead', resourceId: id },
+      orderBy: { createdAt: 'asc' },
+    });
+    return { ...lead, replies };
+  }
+
+  @Patch('leads/:id')
+  @RequirePermissions('admin:support')
+  async updateLead(
+    @Param('id') id: string,
+    @Body() body: { status?: 'NEW' | 'CONTACTED' | 'QUALIFIED' | 'CLOSED' },
+  ) {
+    const lead = await this.prisma.contactSalesLead.findUnique({ where: { id } });
+    if (!lead) throw new AppError('NOT_FOUND', 'Inquiry not found.', HttpStatus.NOT_FOUND);
+    return this.prisma.contactSalesLead.update({
+      where: { id },
+      data: { ...(body.status ? { status: body.status } : {}) },
+    });
+  }
+
+  @Post('leads/:id/reply')
+  @RequirePermissions('admin:support')
+  async replyLead(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { subject?: string; message: string; status?: 'NEW' | 'CONTACTED' | 'QUALIFIED' | 'CLOSED' },
+    @Req() req: AuthedRequest,
+  ) {
+    const lead = await this.prisma.contactSalesLead.findUnique({ where: { id } });
+    if (!lead) throw new AppError('NOT_FOUND', 'Inquiry not found.', HttpStatus.NOT_FOUND);
+    const message = sanitizePlainText(body?.message ?? '', 6000);
+    if (message.length < 3) {
+      throw new AppError('VALIDATION_FAILED', 'Reply message is required.', HttpStatus.BAD_REQUEST);
+    }
+    const subject = sanitizePlainText(body?.subject ?? '', 200) || `Re: Your Database Orbit Inquiry (${lead.company})`;
+    const nextStatus = body?.status ?? (lead.status === 'NEW' ? 'CONTACTED' : lead.status);
+
+    const emailResult = await this.emailService.sendInquiryReplyEmail({
+      to: lead.email,
+      name: lead.name,
+      company: lead.company,
+      subject,
+      replyAuthor: auth.name || 'Database Orbit Team',
+      replyBody: message,
+      originalMessage: lead.message,
+    });
+
+    const updatedLead = await this.prisma.contactSalesLead.update({
+      where: { id: lead.id },
+      data: { status: nextStatus },
+    });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.lead.replied',
+      resourceType: 'ContactSalesLead',
+      resourceId: lead.id,
+      metadata: {
+        to: lead.email,
+        subject,
+        replyAuthor: auth.name || auth.email,
+        message,
+        sent: emailResult.sent,
+        messageId: emailResult.messageId,
+      },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    return { lead: updatedLead, emailResult };
   }
 
   @Get('announcements')

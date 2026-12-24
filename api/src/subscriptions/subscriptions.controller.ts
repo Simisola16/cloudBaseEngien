@@ -175,6 +175,19 @@ export class SubscriptionsController {
             currentPeriodEnd: subscription.currentPeriodEnd,
             cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
             customPriceCents: subscription.customPriceCents,
+            effectivePriceCents:
+              subscription.customPriceCents ??
+              priceForInterval(
+                {
+                  monthlyPriceCents: subscription.plan.monthlyPriceCents,
+                  dailyPriceCents: subscription.plan.dailyPriceCents,
+                  weeklyPriceCents: subscription.plan.weeklyPriceCents,
+                  annualDiscountPercent: Number(subscription.plan.annualDiscountPercent),
+                  isCustomPricing: subscription.plan.isCustomPricing,
+                },
+                subscription.interval as PayPalBillingInterval,
+                subscription.customPriceCents,
+              ).amountCents,
             pastDueSince: subscription.pastDueSince,
             lastAutoChargeAt: subscription.lastAutoChargeAt,
             lastAutoChargeError: subscription.lastAutoChargeError,

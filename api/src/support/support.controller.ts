@@ -22,17 +22,28 @@ export class SupportController {
     const cleanName = sanitizePlainText(input.name, 100);
     const cleanEmail = input.email.toLowerCase().trim();
     const cleanCompany = sanitizePlainText(input.company, 120);
+    const cleanTeamSize = input.teamSize ? sanitizePlainText(input.teamSize, 40) : null;
+    const cleanMessage = sanitizePlainText(input.message, 4000);
     await this.prisma.contactSalesLead.create({
       data: {
         name: cleanName,
         email: cleanEmail,
         company: cleanCompany,
-        teamSize: input.teamSize ? sanitizePlainText(input.teamSize, 40) : null,
-        message: sanitizePlainText(input.message, 4000),
+        teamSize: cleanTeamSize,
+        message: cleanMessage,
       },
     });
     void this.emailService
       .sendContactSalesConfirmationEmail({ to: cleanEmail, name: cleanName, company: cleanCompany })
+      .catch(() => {});
+    void this.emailService
+      .sendAdminClientInquiryAlertEmail({
+        clientName: cleanName,
+        clientEmail: cleanEmail,
+        company: cleanCompany,
+        teamSize: cleanTeamSize,
+        message: cleanMessage,
+      })
       .catch(() => {});
     return { received: true };
   }
@@ -101,6 +112,10 @@ export class SupportController {
         attachments: (body.attachments ?? []) as never,
       },
     });
+    const org = await this.prisma.organization.findUnique({
+      where: { id: auth.organizationId! },
+      select: { name: true },
+    });
     void this.emailService
       .sendSupportTicketCreatedEmail({
         to: auth.email,
@@ -109,6 +124,19 @@ export class SupportController {
         subject: ticket.subject,
         category: String(ticket.category),
         priority: String(ticket.priority),
+      })
+      .catch(() => {});
+    void this.emailService
+      .sendAdminClientTicketAlertEmail({
+        isReply: false,
+        ticketId: ticket.id,
+        subject: ticket.subject,
+        category: String(ticket.category),
+        priority: String(ticket.priority),
+        clientName: auth.name || 'Customer',
+        clientEmail: auth.email,
+        organizationName: org?.name,
+        message,
       })
       .catch(() => {});
     return ticket;
@@ -163,6 +191,23 @@ export class SupportController {
       where: { id: ticket.id },
       data: { status: 'PENDING_SUPPORT', updatedAt: new Date() },
     });
+    const org = await this.prisma.organization.findUnique({
+      where: { id: auth.organizationId! },
+      select: { name: true },
+    });
+    void this.emailService
+      .sendAdminClientTicketAlertEmail({
+        isReply: true,
+        ticketId: ticket.id,
+        subject: ticket.subject,
+        category: String(ticket.category),
+        priority: String(ticket.priority),
+        clientName: auth.name || 'Customer',
+        clientEmail: auth.email,
+        organizationName: org?.name,
+        message: text,
+      })
+      .catch(() => {});
     return msg;
   }
 

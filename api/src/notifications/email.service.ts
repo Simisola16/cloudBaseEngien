@@ -96,6 +96,13 @@ export class EmailService {
     return this.appConfig.config.webPublicUrl.replace(/\/$/, '');
   }
 
+  get adminRecipients(): string[] {
+    const configured = this.appConfig.config.email.adminNotificationEmails ?? [];
+    const fallback = ['olamilekanmuhayad@yahoo.com', 'villagecoders7@gmail.com'];
+    const merged = configured.length > 0 ? configured : fallback;
+    return Array.from(new Set(merged.map((e) => e.trim().toLowerCase()).filter(isDeliverableEmail)));
+  }
+
   private resolveSender(channel: EmailChannel = 'notifications'): { from: string; replyTo: string } {
     const configuredFrom = this.appConfig.config.email.from || 'Database Orbit <notifications@databaseorbit.com>';
     const usesDatabaseOrbit = /@databaseorbit\.com/i.test(configuredFrom);
@@ -247,7 +254,7 @@ export class EmailService {
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td style="font-size:11px;line-height:1.6;color:#64748B;">
-                    <strong style="color:#334155;">Database Orbit</strong> &middot; Unified Multi-Provider Cloud Database Infrastructure<br />
+                    <strong style="color:#334155;">Database Orbit</strong> &middot; Managed Cloud Database Infrastructure<br />
                     ${escapeHtml(opts.footerCategory || 'Transactional platform notification')} &middot;
                     <a href="https://databaseorbit.com" style="color:#3978F6;text-decoration:none;">databaseorbit.com</a> &middot;
                     <a href="mailto:support@databaseorbit.com" style="color:#3978F6;text-decoration:none;">support@databaseorbit.com</a><br />
@@ -726,18 +733,217 @@ export class EmailService {
   }): Promise<SendEmailResult> {
     const rendered = this.renderExecutiveEmail({
       preheader: 'We received your Database Orbit Enterprise inquiry.',
-      heading: 'We received your enterprise inquiry',
+      heading: 'We received your inquiry',
       intro: `Hi ${params.name}, thank you for contacting Database Orbit regarding custom cloud database infrastructure for ${params.company}.`,
-      badge: { label: 'Enterprise', tone: 'blue' },
+      badge: { label: 'Inquiry Received', tone: 'blue' },
       bodyParagraphs: [
-        'A solutions architect from our team will review your deployment requirements, compliance needs, and dedicated capacity options and follow up with you directly.',
+        'Our team has received your message and will review your database workload, custom pricing requirements, and deployment goals before replying directly to your email.',
       ],
       cta: { label: 'Explore Database Orbit Docs', url: `${this.webUrl}/docs` },
-      footerCategory: 'Enterprise Sales Notification',
+      footerCategory: 'Client Inquiry Confirmation',
     });
     return this.send({
       to: params.to,
-      subject: 'Database Orbit — Enterprise Inquiry Received',
+      subject: 'Database Orbit — We Received Your Inquiry',
+      channel: 'support',
+      ...rendered,
+    });
+  }
+
+  async sendInquiryReplyEmail(params: {
+    to: string;
+    name: string;
+    company?: string;
+    subject: string;
+    replyAuthor: string;
+    replyBody: string;
+    originalMessage?: string;
+  }): Promise<SendEmailResult> {
+    const rendered = this.renderExecutiveEmail({
+      preheader: `${params.replyAuthor} from Database Orbit replied to your inquiry.`,
+      heading: params.subject,
+      intro: `Hi ${params.name}, thank you for reaching out to Database Orbit${params.company ? ` on behalf of ${params.company}` : ''}. Here is our response to your inquiry:`,
+      badge: { label: 'Database Orbit Team', tone: 'blue' },
+      callout: {
+        title: `Response from ${params.replyAuthor}`,
+        body: params.replyBody.slice(0, 4000),
+        tone: 'info',
+      },
+      ...(params.originalMessage
+        ? {
+            bodyParagraphs: [
+              `Your original message: "${params.originalMessage.slice(0, 400)}${params.originalMessage.length > 400 ? '…' : ''}"`,
+            ],
+          }
+        : {}),
+      cta: { label: 'Open Database Orbit Console', url: `${this.webUrl}/dashboard/billing` },
+      secondaryNote: 'You can reply directly to this email or sign in to Database Orbit to continue the conversation.',
+      footerCategory: 'Client Inquiry Response',
+    });
+    return this.send({
+      to: params.to,
+      subject: params.subject,
+      channel: 'support',
+      ...rendered,
+    });
+  }
+
+  async sendCustomPlanAssignedEmail(params: {
+    to: string;
+    clientName?: string;
+    organizationName: string;
+    planName: string;
+    amountCents: number;
+    interval: string;
+    activatedNow: boolean;
+    periodEndDate?: string;
+    note?: string;
+  }): Promise<SendEmailResult> {
+    const intervalLabel =
+      params.interval === 'DAILY'
+        ? 'day'
+        : params.interval === 'WEEKLY'
+          ? 'week'
+          : params.interval === 'ANNUAL'
+            ? 'year'
+            : 'month';
+    const formattedPrice =
+      params.amountCents === 0
+        ? '$0.00 USD (Complimentary)'
+        : `$${(params.amountCents / 100).toFixed(2)} USD / ${intervalLabel}`;
+    const greeting = params.clientName ? `Hi ${params.clientName}, ` : '';
+
+    const rendered = this.renderExecutiveEmail({
+      preheader: params.activatedNow
+        ? `Your custom ${params.planName} (${formattedPrice}) is now active for ${params.organizationName}.`
+        : `Your custom ${params.planName} (${formattedPrice}) is ready for activation in Database Orbit Billing.`,
+      heading: params.activatedNow ? 'Your custom plan is now active' : 'Your custom plan is ready',
+      intro: params.activatedNow
+        ? `${greeting}an administrator has assigned and activated a custom ${params.planName} for your workspace "${params.organizationName}".`
+        : `${greeting}an administrator has assigned a custom ${params.planName} for your workspace "${params.organizationName}". Open Billing to review and activate your plan securely by card.`,
+      badge: {
+        label: params.activatedNow ? 'Plan Active' : 'Ready to Activate',
+        tone: params.activatedNow ? 'green' : 'blue',
+      },
+      rows: [
+        { label: 'Workspace', value: params.organizationName },
+        { label: 'Assigned Plan', value: `Database Orbit ${params.planName}` },
+        { label: 'Custom Price', value: formattedPrice, highlight: true },
+        { label: 'Billing Interval', value: params.interval },
+        { label: 'Status', value: params.activatedNow ? 'ACTIVE' : 'AWAITING PAYMENT' },
+        ...(params.periodEndDate ? [{ label: 'Current Period Ends', value: params.periodEndDate }] : []),
+      ],
+      ...(params.note
+        ? {
+            callout: {
+              title: 'Note from Database Orbit Administration',
+              body: params.note,
+              tone: 'info' as const,
+            },
+          }
+        : {}),
+      cta: {
+        label: params.activatedNow ? 'Open Database Orbit Console' : 'Review & Activate Plan in Billing',
+        url: params.activatedNow ? `${this.webUrl}/dashboard/databases` : `${this.webUrl}/dashboard/billing`,
+      },
+      secondaryNote: 'Questions about your custom plan? Reply directly to this email or reach us at support@databaseorbit.com.',
+      footerCategory: 'Custom Plan & Billing Notification',
+    });
+
+    return this.send({
+      to: params.to,
+      subject: params.activatedNow
+        ? `Database Orbit — Your Custom Plan (${formattedPrice}) Is Active`
+        : `Database Orbit — Your Custom Plan Offer (${formattedPrice}) Is Ready`,
+      channel: 'billing',
+      ...rendered,
+    });
+  }
+
+  async sendAdminClientInquiryAlertEmail(params: {
+    clientName: string;
+    clientEmail: string;
+    company: string;
+    teamSize?: string | null;
+    message: string;
+  }): Promise<SendEmailResult> {
+    const recipients = this.adminRecipients;
+    const rendered = this.renderExecutiveEmail({
+      preheader: `New client inquiry from ${params.clientName} (${params.company}).`,
+      heading: 'New Client Inquiry Received',
+      intro: `${params.clientName} from ${params.company} submitted a new inquiry on Database Orbit.`,
+      badge: { label: 'New Inquiry', tone: 'amber' },
+      rows: [
+        { label: 'Client Name', value: params.clientName },
+        { label: 'Client Email', value: params.clientEmail, monospace: true },
+        { label: 'Company', value: params.company },
+        ...(params.teamSize ? [{ label: 'Team Size', value: params.teamSize }] : []),
+      ],
+      callout: {
+        title: 'Client Message',
+        body: params.message.slice(0, 3500),
+        tone: 'info',
+      },
+      cta: { label: 'Reply to Client in Admin Console', url: `${this.webUrl}/admin/support?tab=leads` },
+      secondaryNote: 'You can reply directly from the Admin Support & Inquiries console (the client will receive a branded email automatically).',
+      footerCategory: 'Admin Operations Alert',
+    });
+    return this.send({
+      to: recipients,
+      replyTo: params.clientEmail,
+      subject: `[Database Orbit Inquiry] ${params.company} — ${params.clientName}`,
+      channel: 'notifications',
+      ...rendered,
+    });
+  }
+
+  async sendAdminClientTicketAlertEmail(params: {
+    isReply: boolean;
+    ticketId: string;
+    subject: string;
+    category?: string;
+    priority?: string;
+    clientName: string;
+    clientEmail: string;
+    organizationName?: string;
+    message: string;
+  }): Promise<SendEmailResult> {
+    const recipients = this.adminRecipients;
+    const shortId = params.ticketId.slice(-8).toUpperCase();
+    const rendered = this.renderExecutiveEmail({
+      preheader: params.isReply
+        ? `Client reply on ticket #${shortId} from ${params.clientName}.`
+        : `New support ticket #${shortId} from ${params.clientName}: ${params.subject}`,
+      heading: params.isReply
+        ? `New Client Reply on Ticket #${shortId}`
+        : `New Support Ticket #${shortId}`,
+      intro: params.isReply
+        ? `${params.clientName} (${params.clientEmail}) posted a new reply on "${params.subject}".`
+        : `${params.clientName} (${params.clientEmail}) opened a new support ticket on Database Orbit.`,
+      badge: { label: params.isReply ? 'Client Reply' : 'New Ticket', tone: 'amber' },
+      rows: [
+        { label: 'Ticket Reference', value: `#${shortId}`, monospace: true },
+        { label: 'Client', value: `${params.clientName} (${params.clientEmail})` },
+        ...(params.organizationName ? [{ label: 'Workspace', value: params.organizationName }] : []),
+        { label: 'Subject', value: params.subject },
+        ...(params.category ? [{ label: 'Category', value: params.category }] : []),
+        ...(params.priority ? [{ label: 'Priority', value: params.priority }] : []),
+      ],
+      callout: {
+        title: 'Client Message',
+        body: params.message.slice(0, 3500),
+        tone: 'info',
+      },
+      cta: { label: 'Open & Reply in Admin Console', url: `${this.webUrl}/admin/support` },
+      secondaryNote: 'Replying from the Admin Support Console automatically emails the client and updates the ticket timeline.',
+      footerCategory: 'Admin Operations Alert',
+    });
+    return this.send({
+      to: recipients,
+      replyTo: params.clientEmail,
+      subject: params.isReply
+        ? `[Client Reply #${shortId}] ${params.subject}`
+        : `[New Ticket #${shortId}] ${params.subject}`,
       channel: 'notifications',
       ...rendered,
     });
