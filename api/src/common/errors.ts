@@ -72,7 +72,11 @@ export class GlobalExceptionFilter implements ExceptionFilter {
     } else if (exception instanceof ZodError) {
       status = HttpStatus.BAD_REQUEST;
       code = 'VALIDATION_FAILED';
-      message = 'Request validation failed.';
+      const issueMessages = exception.issues.map((i) => {
+        const field = i.path.join('.');
+        return field ? `${field}: ${i.message}` : i.message;
+      });
+      message = issueMessages.join('. ') || 'Request validation failed.';
       details = exception.issues.map((i) => ({ path: i.path.join('.'), message: i.message }));
     } else if (exception instanceof HttpException) {
       status = exception.getStatus();
