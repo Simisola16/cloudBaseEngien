@@ -47,6 +47,8 @@ export const planInputSchema = z.object({
   name: z.string().min(2).max(60),
   description: z.string().max(400).optional(),
   monthlyPriceCents: z.number().int().nonnegative().nullable(),
+  dailyPriceCents: z.number().int().nonnegative().nullable().optional(),
+  weeklyPriceCents: z.number().int().nonnegative().nullable().optional(),
   annualDiscountPercent: z.number().min(0).max(60),
   isCustomPricing: z.boolean().default(false),
   isActive: z.boolean().default(true),

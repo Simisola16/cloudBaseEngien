@@ -68,119 +68,131 @@ const PLAN_SEEDS: PlanSeed[] = [
   {
     code: 'starter',
     name: 'Starter',
-    description: 'For individual developers and small projects.',
-    monthlyPriceCents: 2900,
+    description: 'For solo developers, side projects, and lightweight production apps on Database Orbit Cloud (USA).',
+    monthlyPriceCents: 1500,
     isCustomPricing: false,
     sortOrder: 1,
     entitlements: {
       maxDatabaseInstances: 1,
-      includedStorageGb: 10,
-      includedTransferGb: 100,
-      features: ['1 database instance', '10 GB included storage', '100 GB included transfer', 'Basic monitoring', 'Community support'],
+      includedStorageGb: 15,
+      includedTransferGb: 500,
+      features: [
+        '1 managed database (PostgreSQL 16, MySQL 8.0 or MongoDB 7)',
+        '1 vCPU · 1 GB dedicated RAM allocation',
+        '15 GB SSD storage · 500 GB transfer (500 Mbps USA node)',
+        'Automated bi-weekly snapshots & on-demand backups',
+        'Live CPU/RAM telemetry & instant USD PDF invoices',
+      ],
       backups: 'DAILY_WHERE_SUPPORTED',
       monitoring: 'BASIC',
       support: 'COMMUNITY',
       teamCollaboration: false,
       highAvailabilityOptions: false,
     },
-    overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
+    overageRates: { storagePerGbCents: 25, transferPerGbCents: 5, extraInstanceCents: 1200 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'starter', estimatedMonthlyCostCents: 600, storageGb: 10 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
-      { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.micro', estimatedMonthlyCostCents: 1300, storageGb: 20 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb: 15 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb: 15 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb: 15 },
     ],
   },
   {
     code: 'growth',
     name: 'Growth',
-    description: 'For teams running production workloads.',
-    monthlyPriceCents: 9900,
+    description: 'For startups and growing apps running multiple production databases with team access.',
+    monthlyPriceCents: 3900,
     isCustomPricing: false,
     sortOrder: 2,
     entitlements: {
       maxDatabaseInstances: 3,
       includedStorageGb: 50,
-      includedTransferGb: 500,
-      features: ['Up to 3 database instances', '50 GB included storage', '500 GB included transfer', 'Automated backups', 'Advanced monitoring', 'Scaling options', 'Team collaboration', 'Priority email support'],
+      includedTransferGb: 1536,
+      features: [
+        'Up to 3 managed databases (PostgreSQL, MySQL or MongoDB)',
+        '2 vCPU · 2 GB dedicated RAM per database',
+        '50 GB SSD storage · 1.5 TB transfer (500 Mbps USA node)',
+        'Automated backups & 1-click point-in-time restore',
+        'Advanced monitoring, team collaboration & priority email support',
+      ],
       backups: 'AUTOMATED',
       monitoring: 'ADVANCED',
       support: 'PRIORITY_EMAIL',
       teamCollaboration: true,
       highAvailabilityOptions: false,
     },
-    overageRates: { storagePerGbCents: 25, transferPerGbCents: 8, extraInstanceCents: 1500 },
+    overageRates: { storagePerGbCents: 20, transferPerGbCents: 4, extraInstanceCents: 1200 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'growth', estimatedMonthlyCostCents: 1500, storageGb: 50 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M20', estimatedMonthlyCostCents: 14000, storageGb: 20 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'small', estimatedMonthlyCostCents: 1500, storageGb: 8 },
-      { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.t4g.small', estimatedMonthlyCostCents: 2600, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'growth', estimatedMonthlyCostCents: 750, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'growth', estimatedMonthlyCostCents: 750, storageGb: 50 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'growth', estimatedMonthlyCostCents: 750, storageGb: 50 },
     ],
   },
   {
     code: 'professional',
     name: 'Professional',
-    description: 'For growing products that need high availability options.',
-    monthlyPriceCents: 24900,
+    description: 'For scaling SaaS products needing higher compute, generous SSD storage, and priority engineering support.',
+    monthlyPriceCents: 8900,
     isCustomPricing: false,
     sortOrder: 3,
     entitlements: {
-      maxDatabaseInstances: 10,
-      includedStorageGb: 200,
-      includedTransferGb: 2048,
-      features: ['Up to 10 database instances', '200 GB included storage', '2 TB included transfer', 'Advanced backup management', 'High availability options', 'Advanced analytics', 'Team access management', 'Priority technical support'],
+      maxDatabaseInstances: 6,
+      includedStorageGb: 120,
+      includedTransferGb: 3072,
+      features: [
+        'Up to 6 managed databases (PostgreSQL, MySQL or MongoDB)',
+        '4 vCPU · 4 GB dedicated RAM per database',
+        '120 GB SSD storage · 3 TB transfer (500 Mbps USA node)',
+        'Advanced backup retention & rapid restore workflows',
+        'Scoped DB users, RBAC team governance & priority technical support',
+      ],
       backups: 'ADVANCED',
       monitoring: 'ADVANCED',
       support: 'PRIORITY_TECHNICAL',
       teamCollaboration: true,
       highAvailabilityOptions: true,
     },
-    overageRates: { storagePerGbCents: 20, transferPerGbCents: 7, extraInstanceCents: 1500 },
+    overageRates: { storagePerGbCents: 18, transferPerGbCents: 3, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M30', estimatedMonthlyCostCents: 38000, storageGb: 40 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'medium', estimatedMonthlyCostCents: 6000, storageGb: 8 },
-      { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.large', estimatedMonthlyCostCents: 14000, storageGb: 100 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
     ],
   },
   {
     code: 'business',
     name: 'Business',
-    description: 'For organizations with advanced access control and support needs.',
-    monthlyPriceCents: 59900,
+    description: 'For high-throughput production teams requiring heavy memory allocation and dedicated support.',
+    monthlyPriceCents: 17900,
     isCustomPricing: false,
     sortOrder: 4,
     entitlements: {
-      maxDatabaseInstances: 25,
-      includedStorageGb: 500,
+      maxDatabaseInstances: 12,
+      includedStorageGb: 250,
       includedTransferGb: 5120,
-      features: ['Up to 25 database instances', '500 GB included storage', '5 TB included transfer', 'Advanced monitoring', 'Dedicated support channel', 'Advanced access control', 'Enhanced backup policies', 'Custom deployment options'],
+      features: [
+        'Up to 12 managed databases (PostgreSQL, MySQL or MongoDB)',
+        '6 vCPU · 8 GB dedicated RAM per database',
+        '250 GB SSD storage · 5 TB transfer (500 Mbps USA node)',
+        'Enhanced backup policies & priority disaster recovery',
+        'Dedicated support channel, audit logs & custom deployment options',
+      ],
       backups: 'ENHANCED',
       monitoring: 'ADVANCED',
       support: 'DEDICATED_CHANNEL',
       teamCollaboration: true,
       highAvailabilityOptions: true,
     },
-    overageRates: { storagePerGbCents: 15, transferPerGbCents: 6, extraInstanceCents: 1200 },
+    overageRates: { storagePerGbCents: 15, transferPerGbCents: 2, extraInstanceCents: 1500 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M40', estimatedMonthlyCostCents: 76000, storageGb: 80 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'large', estimatedMonthlyCostCents: 11000, storageGb: 8 },
-      { providerCode: 'aws-rds', engine: 'POSTGRESQL', providerTier: 'db.m6g.xlarge', estimatedMonthlyCostCents: 28000, storageGb: 200 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 3600, storageGb: 250 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 3600, storageGb: 250 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 3600, storageGb: 250 },
     ],
   },
   {
     code: 'enterprise',
     name: 'Enterprise',
-    description: 'Custom resource allocation, dedicated infrastructure options and tailored agreements.',
+    description: 'Dedicated USA server nodes (16+ CPU cores, 32+ GB RAM, 400+ GB SSD, unmetered bandwidth) and custom agreements.',
     monthlyPriceCents: null,
     isCustomPricing: true,
     sortOrder: 5,
@@ -188,7 +200,13 @@ const PLAN_SEEDS: PlanSeed[] = [
       maxDatabaseInstances: null,
       includedStorageGb: null,
       includedTransferGb: null,
-      features: ['Custom resource allocation', 'Dedicated infrastructure options', 'Advanced security', 'Custom deployment architecture', 'Enterprise support', 'Custom service agreements', 'Account management'],
+      features: [
+        'Dedicated USA compute node (16+ vCPU, 32+ GB RAM, 400+ GB SSD)',
+        'Dedicated IPv4 & 500 Mbps unmetered network throughput',
+        'Custom resource allocation & isolated deployment architecture',
+        'Custom backup schedule, SLA & enterprise security reviews',
+        'Direct account management & custom USD billing terms',
+      ],
       backups: 'CUSTOM',
       monitoring: 'CUSTOM',
       support: 'ENTERPRISE',
@@ -197,9 +215,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 0, transferPerGbCents: 0, extraInstanceCents: 0 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 7500, storageGb: 500 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'business', estimatedMonthlyCostCents: 5500, storageGb: 400 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'business', estimatedMonthlyCostCents: 5500, storageGb: 400 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'business', estimatedMonthlyCostCents: 5500, storageGb: 400 },
     ],
   },
   {
@@ -216,7 +234,7 @@ const PLAN_SEEDS: PlanSeed[] = [
       includedTransferGb: null,
       features: [
         'Custom admin-negotiated USD pricing',
-        'Dedicated Database Orbit Cloud instances',
+        'Dedicated Database Orbit Cloud instances (USA)',
         'PostgreSQL 16, MySQL 8.0 & MongoDB 7 support',
         'Automated backups & live resource telemetry',
         'Priority engineering support & PDF invoicing',
@@ -229,9 +247,9 @@ const PLAN_SEEDS: PlanSeed[] = [
     },
     overageRates: { storagePerGbCents: 0, transferPerGbCents: 0, extraInstanceCents: 0 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 3500, storageGb: 200 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'professional', estimatedMonthlyCostCents: 1800, storageGb: 120 },
     ],
   },
   {
@@ -248,9 +266,8 @@ const PLAN_SEEDS: PlanSeed[] = [
       includedStorageGb: 5,
       includedTransferGb: 50,
       features: [
-        '1 database instance',
-        '5 GB included storage',
-        '50 GB included transfer',
+        '1 database instance (0.5 vCPU · 512 MB RAM)',
+        '5 GB SSD storage · 50 GB transfer',
         'Instant PDF invoice & email receipt',
         'Cancel or switch plans anytime',
       ],
@@ -260,13 +277,11 @@ const PLAN_SEEDS: PlanSeed[] = [
       teamCollaboration: false,
       highAvailabilityOptions: false,
     },
-    overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
+    overageRates: { storagePerGbCents: 25, transferPerGbCents: 5, extraInstanceCents: 1200 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'daily-test', estimatedMonthlyCostCents: 400, storageGb: 5 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 150, storageGb: 5 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'daily-test', estimatedMonthlyCostCents: 150, storageGb: 5 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'daily-test', estimatedMonthlyCostCents: 150, storageGb: 5 },
     ],
   },
   {
@@ -283,9 +298,8 @@ const PLAN_SEEDS: PlanSeed[] = [
       includedStorageGb: 10,
       includedTransferGb: 100,
       features: [
-        '1 database instance',
-        '10 GB included storage',
-        '100 GB included transfer',
+        '1 database instance (0.5 vCPU · 512 MB RAM)',
+        '10 GB SSD storage · 100 GB transfer',
         'Instant PDF invoice & email receipt',
         'Cancel or switch plans anytime',
       ],
@@ -295,19 +309,30 @@ const PLAN_SEEDS: PlanSeed[] = [
       teamCollaboration: false,
       highAvailabilityOptions: false,
     },
-    overageRates: { storagePerGbCents: 30, transferPerGbCents: 9, extraInstanceCents: 1500 },
+    overageRates: { storagePerGbCents: 25, transferPerGbCents: 5, extraInstanceCents: 1200 },
     providerMappings: [
-      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
-      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
-      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'weekly-test', estimatedMonthlyCostCents: 500, storageGb: 10 },
-      { providerCode: 'mongodb-atlas', engine: 'MONGODB', providerTier: 'M10', estimatedMonthlyCostCents: 5700, storageGb: 10 },
-      { providerCode: 'supabase', engine: 'POSTGRESQL', providerTier: 'micro', estimatedMonthlyCostCents: 1000, storageGb: 8 },
+      { providerCode: 'orbit-cloud', engine: 'POSTGRESQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 200, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MYSQL', providerTier: 'weekly-test', estimatedMonthlyCostCents: 200, storageGb: 10 },
+      { providerCode: 'orbit-cloud', engine: 'MONGODB', providerTier: 'weekly-test', estimatedMonthlyCostCents: 200, storageGb: 10 },
     ],
   },
 ];
 
 async function seedPlans(): Promise<void> {
+  const [deletedSetting, vpsPricingSetting] = await Promise.all([
+    prisma.systemSetting.findUnique({ where: { key: 'billing.deletedPlanCodes' } }),
+    prisma.systemSetting.findUnique({ where: { key: 'billing.vps16x32PricingApplied' } }),
+  ]);
+  const deletedCodes = new Set<string>(
+    Array.isArray(deletedSetting?.value) ? (deletedSetting!.value as unknown[]).map((v) => String(v)) : [],
+  );
+  const shouldApplyVpsPricing = vpsPricingSetting?.value !== true;
+  const vpsCalibratedCodes = new Set(['starter', 'growth', 'professional', 'business', 'enterprise']);
+
   for (const plan of PLAN_SEEDS) {
+    // Respect admin plan deletions across server restarts/deployments
+    if (deletedCodes.has(plan.code)) continue;
+
     const data = {
       name: plan.name,
       description: plan.description,
@@ -321,11 +346,26 @@ async function seedPlans(): Promise<void> {
       overageRates: plan.overageRates as never,
       providerMappings: plan.providerMappings as never,
     };
-    // Existing plans keep admin-edited pricing: only create when missing, and normalize Orbit Cloud mappings.
+    // Existing plans keep admin-edited pricing: only create when missing, apply one-time 16c/32GB VPS calibration, and normalize Orbit Cloud mappings.
     const existing = await prisma.subscriptionPlan.findUnique({ where: { code: plan.code } });
     if (!existing) {
       await prisma.subscriptionPlan.create({
         data: { code: plan.code, annualDiscountPercent: plan.isCustomPricing || plan.dailyPriceCents || plan.weeklyPriceCents ? 0 : 17, ...data },
+      });
+    } else if (shouldApplyVpsPricing && vpsCalibratedCodes.has(plan.code)) {
+      await prisma.subscriptionPlan.update({
+        where: { id: existing.id },
+        data: {
+          ...data,
+          annualDiscountPercent: plan.isCustomPricing ? 0 : 17,
+          // Reset cached external gateway plan IDs so new USD rates sync cleanly
+          paypalDailyPlanId: null,
+          paypalWeeklyPlanId: null,
+          paypalMonthlyPlanId: null,
+          paypalAnnualPlanId: null,
+          flutterwaveMonthlyPlanId: null,
+          flutterwaveAnnualPlanId: null,
+        },
       });
     } else {
       const existingMappings = (existing.providerMappings as unknown as ProviderPlanMapping[]) ?? [];
@@ -352,6 +392,18 @@ async function seedPlans(): Promise<void> {
         });
       }
     }
+  }
+
+  if (shouldApplyVpsPricing) {
+    await prisma.systemSetting.upsert({
+      where: { key: 'billing.vps16x32PricingApplied' },
+      update: { value: true as never },
+      create: {
+        key: 'billing.vps16x32PricingApplied',
+        value: true as never,
+        description: 'Marks one-time calibration of baseline plans for the 16-Core / 32 GB RAM / 400 GB SSD USA VPS.',
+      },
+    });
   }
 }
 

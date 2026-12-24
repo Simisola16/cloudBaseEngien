@@ -694,12 +694,31 @@ export class AdminController {
   @Get('plans')
   @RequirePermissions('admin:read')
   async listPlans() {
-    const plans = await this.prisma.subscriptionPlan.findMany({ orderBy: { sortOrder: 'asc' } });
+    const [plans, activeSubCounts, totalSubCounts] = await Promise.all([
+      this.prisma.subscriptionPlan.findMany({
+        include: { _count: { select: { databaseInstances: true } } },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+      }),
+      this.prisma.subscription.groupBy({
+        by: ['planId'],
+        where: { status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'INCOMPLETE'] } },
+        _count: { _all: true },
+      }),
+      this.prisma.subscription.groupBy({
+        by: ['planId'],
+        _count: { _all: true },
+      }),
+    ]);
+    const activeMap = new Map(activeSubCounts.map((r) => [r.planId, r._count._all]));
+    const totalMap = new Map(totalSubCounts.map((r) => [r.planId, r._count._all]));
     return plans.map((p) => ({
       ...p,
       annualDiscountPercent: Number(p.annualDiscountPercent),
       annualPriceCents:
         p.monthlyPriceCents !== null ? annualPriceCents(p.monthlyPriceCents, Number(p.annualDiscountPercent)) : null,
+      activeSubscriptionCount: activeMap.get(p.id) ?? 0,
+      totalSubscriptionCount: totalMap.get(p.id) ?? 0,
+      databaseInstanceCount: p._count.databaseInstances,
     }));
   }
 
@@ -707,12 +726,29 @@ export class AdminController {
   @RequirePermissions('admin:pricing')
   async createPlan(@CurrentAuth() auth: AuthContext, @Body() rawInput: unknown, @Req() req: AuthedRequest) {
     const input = planInputSchema.parse(rawInput);
+    const existing = await this.prisma.subscriptionPlan.findUnique({ where: { code: input.code } });
+    if (existing) {
+      throw new AppError('CONFLICT', `A plan with code "${input.code}" already exists.`, HttpStatus.CONFLICT);
+    }
+
+    const storageGb = Math.max(1, Math.round(input.entitlements.includedStorageGb ?? 20));
+    const providerMappings =
+      input.providerMappings.length > 0
+        ? input.providerMappings
+        : [
+            { providerCode: 'orbit-cloud', engine: 'POSTGRESQL' as const, providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb },
+            { providerCode: 'orbit-cloud', engine: 'MYSQL' as const, providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb },
+            { providerCode: 'orbit-cloud', engine: 'MONGODB' as const, providerTier: 'starter', estimatedMonthlyCostCents: 250, storageGb },
+          ];
+
     const created = await this.prisma.subscriptionPlan.create({
       data: {
         code: input.code,
-        name: input.name,
-        description: input.description ?? null,
+        name: sanitizePlainText(input.name, 60),
+        description: input.description ? sanitizePlainText(input.description, 400) : null,
         monthlyPriceCents: input.monthlyPriceCents,
+        dailyPriceCents: input.dailyPriceCents ?? null,
+        weeklyPriceCents: input.weeklyPriceCents ?? null,
         annualDiscountPercent: input.annualDiscountPercent,
         isCustomPricing: input.isCustomPricing,
         isActive: input.isActive,
@@ -720,15 +756,31 @@ export class AdminController {
         sortOrder: input.sortOrder,
         entitlements: input.entitlements as never,
         overageRates: input.overageRates as never,
-        providerMappings: input.providerMappings as never,
+        providerMappings: providerMappings as never,
       },
     });
+
+    // If this plan code was previously deleted by admin, remove it from deletedPlanCodes
+    const deletedSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'billing.deletedPlanCodes' } });
+    if (Array.isArray(deletedSetting?.value) && (deletedSetting!.value as unknown[]).includes(created.code)) {
+      const next = (deletedSetting!.value as unknown[]).map(String).filter((c) => c !== created.code);
+      await this.prisma.systemSetting.update({
+        where: { key: 'billing.deletedPlanCodes' },
+        data: { value: next as never, updatedById: auth.userId },
+      });
+    }
+
     await this.audit.log({
       actorId: auth.userId,
       action: 'admin.plan.created',
       resourceType: 'SubscriptionPlan',
       resourceId: created.code,
-      metadata: { monthlyPriceCents: created.monthlyPriceCents },
+      metadata: {
+        name: created.name,
+        monthlyPriceCents: created.monthlyPriceCents,
+        dailyPriceCents: created.dailyPriceCents,
+        weeklyPriceCents: created.weeklyPriceCents,
+      },
       ipAddress: req.ip,
       requestId: req.requestId,
     });
@@ -751,12 +803,16 @@ export class AdminController {
     const updated = await this.prisma.subscriptionPlan.update({
       where: { code },
       data: {
-        ...(body.name !== undefined ? { name: String(body.name) } : {}),
-        ...(body.description !== undefined ? { description: body.description as string | null } : {}),
+        ...(body.name !== undefined ? { name: sanitizePlainText(String(body.name), 60) } : {}),
+        ...(body.description !== undefined
+          ? { description: body.description ? sanitizePlainText(String(body.description), 400) : null }
+          : {}),
         ...(body.monthlyPriceCents !== undefined ? { monthlyPriceCents: body.monthlyPriceCents as number | null } : {}),
         ...(body.dailyPriceCents !== undefined ? { dailyPriceCents: body.dailyPriceCents as number | null } : {}),
         ...(body.weeklyPriceCents !== undefined ? { weeklyPriceCents: body.weeklyPriceCents as number | null } : {}),
         ...(body.annualDiscountPercent !== undefined ? { annualDiscountPercent: Number(body.annualDiscountPercent) } : {}),
+        ...(body.isCustomPricing !== undefined ? { isCustomPricing: Boolean(body.isCustomPricing) } : {}),
+        ...(body.sortOrder !== undefined ? { sortOrder: Number(body.sortOrder) } : {}),
         ...(priceChanged
           ? {
               paypalDailyPlanId: null,
@@ -784,6 +840,87 @@ export class AdminController {
       requestId: req.requestId,
     });
     return updated;
+  }
+
+  @Delete('plans/:code')
+  @RequirePermissions('admin:pricing')
+  async deletePlan(@CurrentAuth() auth: AuthContext, @Param('code') code: string, @Req() req: AuthedRequest) {
+    if (code === 'custom-assigned') {
+      throw new AppError(
+        'CONFLICT',
+        'The internal "custom-assigned" template is required for Admin Custom Plan Assignment and cannot be deleted.',
+        HttpStatus.CONFLICT,
+      );
+    }
+    const plan = await this.prisma.subscriptionPlan.findUnique({ where: { code } });
+    if (!plan) {
+      throw new AppError('NOT_FOUND', 'Subscription plan not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const activeCount = await this.prisma.subscription.count({
+      where: {
+        planId: plan.id,
+        status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE', 'INCOMPLETE'] },
+      },
+    });
+    if (activeCount > 0) {
+      throw new AppError(
+        'CONFLICT',
+        `Cannot delete "${plan.name}" while ${activeCount} active or pending subscription(s) use it. Disable the plan to hide it from new signups, or move those organizations to another plan first.`,
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    // Reassign any historical CANCELED subscription rows to custom-assigned so invoices & billing audit history stay intact
+    const historicalCount = await this.prisma.subscription.count({ where: { planId: plan.id } });
+    if (historicalCount > 0) {
+      let archiveTarget = await this.prisma.subscriptionPlan.findUnique({ where: { code: 'custom-assigned' } });
+      if (!archiveTarget) {
+        archiveTarget = await this.prisma.subscriptionPlan.findFirst({ where: { id: { not: plan.id } } });
+      }
+      if (!archiveTarget) {
+        throw new AppError(
+          'CONFLICT',
+          `Cannot delete "${plan.name}" because it is the only remaining plan referenced by historical subscription records.`,
+          HttpStatus.CONFLICT,
+        );
+      }
+      await this.prisma.subscription.updateMany({
+        where: { planId: plan.id },
+        data: { planId: archiveTarget.id },
+      });
+    }
+
+    await this.prisma.subscriptionPlan.delete({ where: { id: plan.id } });
+
+    // Persist deletion so idempotent startup seed never recreates a deleted baseline plan
+    const deletedSetting = await this.prisma.systemSetting.findUnique({ where: { key: 'billing.deletedPlanCodes' } });
+    const existingDeleted = Array.isArray(deletedSetting?.value)
+      ? (deletedSetting!.value as unknown[]).map(String)
+      : [];
+    const nextDeleted = Array.from(new Set([...existingDeleted, plan.code]));
+    await this.prisma.systemSetting.upsert({
+      where: { key: 'billing.deletedPlanCodes' },
+      update: { value: nextDeleted as never, updatedById: auth.userId },
+      create: {
+        key: 'billing.deletedPlanCodes',
+        value: nextDeleted as never,
+        description: 'Subscription plan codes explicitly deleted by an administrator.',
+        updatedById: auth.userId,
+      },
+    });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.plan.deleted',
+      resourceType: 'SubscriptionPlan',
+      resourceId: plan.code,
+      metadata: { name: plan.name, archivedHistoricalSubscriptions: historicalCount },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    return { deleted: true, code: plan.code, name: plan.name };
   }
 
   // ────────────────────────── Commerce, Costs & Usage ──────────────────────────
