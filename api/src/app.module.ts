@@ -38,6 +38,9 @@ import { AssistantService } from './assistant/assistant.service';
 import { AssistantController } from './assistant/assistant.controller';
 import { PresenceService } from './presence/presence.service';
 import { PresenceController } from './presence/presence.controller';
+import { VpsService } from './vps/vps.service';
+import { VpsController } from './vps/vps.controller';
+import { VpsAdminController } from './vps/vps-admin.controller';
 
 @Module({
   imports: [
@@ -68,6 +71,8 @@ import { PresenceController } from './presence/presence.controller';
     AdminController,
     AssistantController,
     PresenceController,
+    VpsController,
+    VpsAdminController,
   ],
   providers: [
     AppConfigService,
@@ -82,6 +87,7 @@ import { PresenceController } from './presence/presence.controller';
     ProvidersService,
     ProvisioningService,
     BillingService,
+    VpsService,
     AutoBillingService,
     AssistantService,
     PresenceService,

@@ -705,6 +705,128 @@ export class BillingService {
     return { subscription, invoice };
   }
 
+  /**
+   * Records a verified PayPal capture / vaulted card charge for a standalone Cloud VPS order or renewal.
+   * Saves any verified card metadata + vault token into Payment Settings, creates an authoritative USD
+   * Invoice + Payment + immutable BillingLedgerEntry, and emails the branded PDF receipt.
+   */
+  async recordVerifiedVpsPayment(params: {
+    organizationId: string;
+    actorId?: string;
+    vpsId: string;
+    description: string;
+    subtext?: string;
+    orderId: string;
+    captureId: string;
+    customId?: string;
+    amountCents: number;
+    paidAt: Date;
+    periodStart: Date;
+    periodEnd: Date;
+    ledgerIdempotencyKey?: string;
+    card?: {
+      vaultTokenId?: string | null;
+      providerCustomerId?: string | null;
+      networkTxId?: string | null;
+      networkTxNetwork?: string | null;
+      networkTxDate?: string | null;
+      cardholderName?: string | null;
+      brand?: string | null;
+      last4?: string | null;
+      expiryMonth?: number | null;
+      expiryYear?: number | null;
+    };
+  }) {
+    let savedPaymentMethodId: string | undefined;
+    if (params.card?.last4) {
+      const pm = await this.saveVerifiedCardRecord(params.organizationId, params.actorId, {
+        vaultTokenId: params.card.vaultTokenId ?? null,
+        providerCustomerId: params.card.providerCustomerId ?? null,
+        networkTxId: params.card.networkTxId ?? null,
+        networkTxNetwork: params.card.networkTxNetwork ?? null,
+        networkTxDate: params.card.networkTxDate ?? null,
+        cardholderName: params.card.cardholderName ?? null,
+        brand: (params.card.brand ?? 'CARD').toUpperCase(),
+        last4: params.card.last4,
+        expiryMonth: params.card.expiryMonth ?? null,
+        expiryYear: params.card.expiryYear ?? null,
+        billingCountry: null,
+        autoChargeReady: Boolean(params.card.vaultTokenId),
+      });
+      savedPaymentMethodId = pm.id;
+    }
+
+    const externalInvoiceId = `pp_vps_inv_${params.captureId}`;
+    const invoiceNumber = `DO-VPS-${params.captureId.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()}`;
+
+    const invoice = await this.prisma.invoice.upsert({
+      where: { externalInvoiceId },
+      update: {
+        status: 'PAID',
+        amountPaidCents: params.amountCents,
+        paidAt: params.paidAt,
+      },
+      create: {
+        organizationId: params.organizationId,
+        subscriptionId: null,
+        externalInvoiceId,
+        number: invoiceNumber,
+        status: 'PAID',
+        amountDueCents: params.amountCents,
+        amountPaidCents: params.amountCents,
+        currency: 'USD',
+        periodStart: params.periodStart,
+        periodEnd: params.periodEnd,
+        issuedAt: params.paidAt,
+        paidAt: params.paidAt,
+      },
+    });
+
+    const externalTransactionId = `pp_vps_sale_${params.captureId}`;
+    await this.prisma.payment.upsert({
+      where: { externalTransactionId },
+      update: {
+        status: 'SUCCEEDED',
+        amountCents: params.amountCents,
+        paidAt: params.paidAt,
+      },
+      create: {
+        organizationId: params.organizationId,
+        invoiceId: invoice.id,
+        paymentProvider: 'PAYPAL',
+        externalTransactionId,
+        txRef: params.customId ?? null,
+        amountCents: params.amountCents,
+        currency: 'USD',
+        status: 'SUCCEEDED',
+        paidAt: params.paidAt,
+      },
+    });
+
+    const key = params.ledgerIdempotencyKey ?? ledgerKey('paypal-vps-paid', params.captureId);
+    await this.prisma.billingLedgerEntry.upsert({
+      where: { idempotencyKey: key },
+      update: {},
+      create: {
+        organizationId: params.organizationId,
+        type: 'SUBSCRIPTION_CHARGE',
+        amountCents: params.amountCents,
+        currency: 'USD',
+        description: params.subtext ? `${params.description} — ${params.subtext}` : params.description,
+        referenceType: 'Invoice',
+        referenceId: invoice.id,
+        idempotencyKey: key,
+        isFinal: true,
+      },
+    });
+
+    if (!this.appConfig.config.isTest) {
+      void this.sendInvoiceByEmail(invoice.id, { organizationId: params.organizationId }).catch(() => {});
+    }
+
+    return { invoice, savedPaymentMethodId };
+  }
+
   // ─────────────────── Payment Settings & Saved Cards ───────────────────
 
   private sanitizePaymentMethod(pm: {
@@ -1293,10 +1415,28 @@ export class BillingService {
     if (entitlements?.includedStorageGb != null) entParts.push(`${entitlements.includedStorageGb} GB storage`);
     if (entitlements?.includedTransferGb != null) entParts.push(`${entitlements.includedTransferGb} GB transfer`);
 
+    let lineDescription = plan
+      ? `Database Orbit ${plan.name} Plan (${interval} Subscription)`
+      : 'Database Orbit Infrastructure Subscription';
+    let lineSubtext =
+      entParts.length > 0 ? entParts.join(' · ') : 'Managed cloud database & server infrastructure';
+
+    if (!plan) {
+      const ledgerEntry = await this.prisma.billingLedgerEntry.findFirst({
+        where: { referenceType: 'Invoice', referenceId: inv.id },
+        orderBy: { createdAt: 'desc' },
+      });
+      if (ledgerEntry?.description) {
+        const [descPart, ...rest] = ledgerEntry.description.split(' — ');
+        lineDescription = descPart || lineDescription;
+        if (rest.length > 0) lineSubtext = rest.join(' — ');
+      }
+    }
+
     const lineItems: InvoicePdfLineItem[] = [
       {
-        description: plan ? `Database Orbit ${plan.name} Plan (${interval} Subscription)` : 'Database Orbit Infrastructure Subscription',
-        subtext: entParts.length > 0 ? entParts.join(' · ') : 'Managed multi-provider cloud database & backend infrastructure',
+        description: lineDescription,
+        subtext: lineSubtext,
         quantity: 1,
         unitPriceCents: inv.amountDueCents,
         amountCents: inv.amountDueCents,

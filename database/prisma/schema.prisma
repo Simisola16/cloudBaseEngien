@@ -170,6 +170,22 @@ enum PaymentStatus {
   PARTIALLY_REFUNDED
 }
 
+enum VpsStatus {
+  PENDING_PAYMENT
+  PROVISIONING
+  ACTIVE
+  STOPPED
+  REINSTALLING
+  SUSPENDED
+  CANCELED
+  FAILED
+}
+
+enum VpsOsFamily {
+  LINUX
+  WINDOWS
+}
+
 enum BillingLedgerEntryType {
   SUBSCRIPTION_CHARGE
   USAGE_CHARGE
@@ -277,6 +293,7 @@ model User {
   supportMessages     SupportMessage[]
   notifications       Notification[]
   usageRecords        UsageRecord[]
+  vpsInstances        VpsInstance[]
 
   @@index([status])
   @@index([role])
@@ -416,6 +433,7 @@ model Organization {
   supportTickets      SupportTicket[]
   notifications       Notification[]
   auditLogs           AuditLog[]
+  vpsInstances        VpsInstance[]
 
   @@index([ownerId])
   @@index([status])
@@ -559,6 +577,7 @@ model PaymentMethod {
 
   organization  Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   subscriptions Subscription[]
+  vpsInstances  VpsInstance[]
 
   @@index([organizationId, status, isDefault])
 }
@@ -1198,4 +1217,90 @@ model StatusIncident {
 
   @@index([status, startedAt])
   @@index([componentKey])
+}
+
+// ───────────────────────── Automated Cloud VPS Hosting ─────────────────────────
+
+model VpsPlan {
+  id                        String        @id @default(cuid())
+  code                      String        @unique
+  name                      String
+  description               String?
+  /// Upstream Vultr Cloud Compute plan slug, e.g. "vc2-2c-4gb".
+  vultrPlanId               String
+  vcpu                      Int
+  ramMb                     Int
+  diskGb                    Int
+  bandwidthGb               Int
+  /// Linux retail price in USD cents / month.
+  monthlyPriceCents         Int
+  /// Windows retail price in USD cents / month (null = Windows not offered on this plan).
+  windowsMonthlyPriceCents  Int?
+  /// Wholesale cost estimates in USD cents / month for admin margin reporting.
+  estimatedCostCents        Int           @default(0)
+  estimatedWindowsCostCents Int?
+  highlights                String[]      @default([])
+  isActive                  Boolean       @default(true)
+  isPublic                  Boolean       @default(true)
+  sortOrder                 Int           @default(0)
+  createdAt                 DateTime      @default(now())
+  updatedAt                 DateTime      @updatedAt
+
+  instances                 VpsInstance[]
+
+  @@index([isActive, isPublic, sortOrder])
+}
+
+model VpsInstance {
+  id                 String         @id @default(cuid())
+  organizationId     String
+  planId             String
+  createdById        String?
+  label              String
+  hostname           String
+  osCode             String
+  osName             String
+  osFamily           VpsOsFamily    @default(LINUX)
+  vultrOsId          Int?
+  regionCode         String
+  regionName         String
+  vultrInstanceId    String?        @unique
+  status             VpsStatus      @default(PENDING_PAYMENT)
+  statusMessage      String?
+  mainIp             String?
+  adminUsername      String?
+  /// AES-256-GCM encrypted root/Administrator password via SecretCipher. Never exposed in list endpoints.
+  encryptedPassword  String?
+  connectPort        Int            @default(22)
+  /// Authoritative locked retail USD cents / month for this VPS instance.
+  priceCents         Int
+  /// Wholesale cost estimate USD cents / month locked at order time.
+  estimatedCostCents Int            @default(0)
+  paidAmountCents    Int            @default(0)
+  interval           BillingInterval @default(MONTHLY)
+  currentPeriodStart DateTime?
+  currentPeriodEnd   DateTime?
+  autoRenew          Boolean        @default(true)
+  cancelAtPeriodEnd  Boolean        @default(false)
+  canceledAt         DateTime?
+  pastDueSince       DateTime?
+  suspendedAt        DateTime?
+  paymentMethodId    String?
+  paymentRetryCount  Int            @default(0)
+  lastAutoChargeAt   DateTime?
+  lastChargeError    String?
+  provisionAttempts  Int            @default(0)
+  lastOrderId        String?
+  lastCaptureId      String?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  organization       Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  plan               VpsPlan        @relation(fields: [planId], references: [id], onDelete: Restrict)
+  createdBy          User?          @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  paymentMethod      PaymentMethod? @relation(fields: [paymentMethodId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, status])
+  @@index([status, currentPeriodEnd])
+  @@index([planId])
 }

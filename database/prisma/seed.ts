@@ -817,9 +817,160 @@ async function seedSuperAdmin(): Promise<void> {
   }
 }
 
+async function seedVpsPlans(): Promise<void> {
+  const deletedSetting = await prisma.systemSetting.findUnique({ where: { key: 'vps.deletedPlanCodes' } });
+  const deletedCodes = new Set<string>(
+    Array.isArray(deletedSetting?.value) ? (deletedSetting!.value as unknown[]).map((v) => String(v)) : [],
+  );
+
+  const VPS_PLAN_SEEDS = [
+    {
+      code: 'vps-nano',
+      name: 'Cloud Nano',
+      description: 'Lightweight Linux cloud VPS for bots, staging environments, proxies, and small web apps.',
+      vultrPlanId: 'vc2-1c-1gb',
+      vcpu: 1,
+      ramMb: 1024,
+      diskGb: 25,
+      bandwidthGb: 1000,
+      monthlyPriceCents: 800,
+      windowsMonthlyPriceCents: null,
+      estimatedCostCents: 500,
+      estimatedWindowsCostCents: null,
+      highlights: [
+        '1 vCPU · 1 GB RAM · 25 GB SSD',
+        '1 TB monthly transfer · Dedicated IPv4',
+        'Full root SSH access (Ubuntu, Debian, Rocky, Alma)',
+        'Self-service Start, Stop, Reboot & OS Reinstall',
+      ],
+      sortOrder: 1,
+    },
+    {
+      code: 'vps-starter',
+      name: 'Cloud Starter',
+      description: 'Balanced Linux VPS for production websites, APIs, and Docker stacks.',
+      vultrPlanId: 'vc2-1c-2gb',
+      vcpu: 1,
+      ramMb: 2048,
+      diskGb: 55,
+      bandwidthGb: 2000,
+      monthlyPriceCents: 1500,
+      windowsMonthlyPriceCents: null,
+      estimatedCostCents: 1000,
+      estimatedWindowsCostCents: null,
+      highlights: [
+        '1 vCPU · 2 GB RAM · 55 GB SSD',
+        '2 TB monthly transfer · Dedicated IPv4',
+        'Instant Linux deployment across 12 global regions',
+        'Instant PDF invoices & automated monthly billing',
+      ],
+      sortOrder: 2,
+    },
+    {
+      code: 'vps-standard',
+      name: 'Cloud Standard',
+      description: 'Production-ready Linux or licensed Windows Server RDP VPS with 4 GB RAM.',
+      vultrPlanId: 'vc2-2c-4gb',
+      vcpu: 2,
+      ramMb: 4096,
+      diskGb: 80,
+      bandwidthGb: 3000,
+      monthlyPriceCents: 2900,
+      windowsMonthlyPriceCents: 7500,
+      estimatedCostCents: 2000,
+      estimatedWindowsCostCents: 5200,
+      highlights: [
+        '2 vCPU · 4 GB RAM · 80 GB SSD',
+        '3 TB monthly transfer · Dedicated IPv4',
+        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
+        'Full Start, Stop, Reboot & 1-click OS Reinstall',
+      ],
+      sortOrder: 3,
+    },
+    {
+      code: 'vps-pro',
+      name: 'Cloud Pro',
+      description: 'High-performance 4 vCPU / 8 GB RAM server for busy apps, trading bots, and Windows RDP workloads.',
+      vultrPlanId: 'vc2-4c-8gb',
+      vcpu: 4,
+      ramMb: 8192,
+      diskGb: 160,
+      bandwidthGb: 4000,
+      monthlyPriceCents: 5900,
+      windowsMonthlyPriceCents: 14500,
+      estimatedCostCents: 4000,
+      estimatedWindowsCostCents: 10400,
+      highlights: [
+        '4 vCPU · 8 GB RAM · 160 GB SSD',
+        '4 TB monthly transfer · Dedicated IPv4',
+        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
+        'Dedicated root/Administrator credentials & instant PDF invoicing',
+      ],
+      sortOrder: 4,
+    },
+    {
+      code: 'vps-business',
+      name: 'Cloud Business',
+      description: 'Heavy-duty 6 vCPU / 16 GB RAM server for agencies, multi-tenant apps, and remote Windows teams.',
+      vultrPlanId: 'vc2-6c-16gb',
+      vcpu: 6,
+      ramMb: 16384,
+      diskGb: 320,
+      bandwidthGb: 5000,
+      monthlyPriceCents: 11500,
+      windowsMonthlyPriceCents: 24900,
+      estimatedCostCents: 8000,
+      estimatedWindowsCostCents: 17600,
+      highlights: [
+        '6 vCPU · 16 GB RAM · 320 GB SSD',
+        '5 TB monthly transfer · Dedicated IPv4',
+        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
+        'Priority engineering support & self-service lifecycle controls',
+      ],
+      sortOrder: 5,
+    },
+    {
+      code: 'vps-ultra',
+      name: 'Cloud Ultra',
+      description: 'Maximum compute 8 vCPU / 32 GB RAM / 640 GB SSD cloud server for enterprise Linux or Windows workloads.',
+      vultrPlanId: 'vc2-8c-32gb',
+      vcpu: 8,
+      ramMb: 32768,
+      diskGb: 640,
+      bandwidthGb: 6000,
+      monthlyPriceCents: 22900,
+      windowsMonthlyPriceCents: 38900,
+      estimatedCostCents: 16000,
+      estimatedWindowsCostCents: 28800,
+      highlights: [
+        '8 vCPU · 32 GB RAM · 640 GB SSD',
+        '6 TB monthly transfer · Dedicated IPv4',
+        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
+        'Full root/Administrator access & priority SLA support',
+      ],
+      sortOrder: 6,
+    },
+  ];
+
+  for (const plan of VPS_PLAN_SEEDS) {
+    if (deletedCodes.has(plan.code)) continue;
+    const existing = await prisma.vpsPlan.findUnique({ where: { code: plan.code } });
+    if (!existing) {
+      await prisma.vpsPlan.create({
+        data: {
+          ...plan,
+          isActive: true,
+          isPublic: true,
+        },
+      });
+    }
+  }
+}
+
 async function main(): Promise<void> {
   await seedRbac();
   await seedPlans();
+  await seedVpsPlans();
   await seedProducts();
   await seedProviders();
   await seedSettings();

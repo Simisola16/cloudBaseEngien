@@ -988,6 +988,114 @@ export class EmailService {
     });
   }
 
+  async sendVpsReadyEmail(params: {
+    to: string;
+    organizationName: string;
+    vpsId: string;
+    label: string;
+    planName: string;
+    osName: string;
+    osFamily: 'LINUX' | 'WINDOWS';
+    regionName: string;
+    mainIp: string;
+    username: string;
+    connectPort: number;
+  }): Promise<SendEmailResult> {
+    const protocol = params.osFamily === 'WINDOWS' ? 'Remote Desktop (RDP)' : 'SSH';
+    const rendered = this.renderExecutiveEmail({
+      preheader: `Your server "${params.label}" (${params.mainIp}) is live and ready to connect.`,
+      heading: `Server "${params.label}" is Live`,
+      intro: `Your ${params.osName} virtual server on Database Orbit Cloud is now running. Open your Database Orbit Console to reveal your encrypted ${params.username} password and manage power controls.`,
+      badge: { label: 'Server Active', tone: 'green' },
+      rows: [
+        { label: 'Workspace', value: params.organizationName },
+        { label: 'Plan', value: params.planName },
+        { label: 'Operating System', value: params.osName },
+        { label: 'Region', value: params.regionName },
+        { label: 'IPv4 Address', value: params.mainIp, monospace: true },
+        { label: 'Access', value: `${protocol} · ${params.username} (port ${params.connectPort})`, monospace: true },
+      ],
+      callout: {
+        title: 'Security Notice',
+        body: 'For your protection, your root/Administrator password is stored encrypted and never sent in plain email. Click below to reveal or copy it securely inside your console.',
+        tone: 'info',
+      },
+      cta: {
+        label: 'Open Server & Reveal Password',
+        url: `${this.webUrl}/dashboard/vps/${encodeURIComponent(params.vpsId)}`,
+      },
+      footerCategory: 'Cloud Server Provisioning Notification',
+    });
+
+    return this.send({
+      to: params.to,
+      subject: `Your Database Orbit server "${params.label}" is ready (${params.mainIp})`,
+      channel: 'notifications',
+      ...rendered,
+    });
+  }
+
+  async sendAdminVpsAlertEmail(params: {
+    kind: 'ORDER' | 'FAILED';
+    organizationName: string;
+    clientEmail: string;
+    vpsId: string;
+    label: string;
+    planName: string;
+    osName: string;
+    regionName: string;
+    priceCents: number;
+    errorMessage?: string;
+  }): Promise<SendEmailResult> {
+    const recipients = this.appConfig.config.email.adminNotificationEmails;
+    if (recipients.length === 0) {
+      return {
+        sent: false,
+        configured: this.isConfigured,
+        provider: 'none',
+        recipient: '',
+        message: 'No admin notification emails configured.',
+      };
+    }
+    const isFailed = params.kind === 'FAILED';
+    const price = `$${(params.priceCents / 100).toFixed(2)} USD/mo`;
+    const rendered = this.renderExecutiveEmail({
+      preheader: isFailed
+        ? `VPS provisioning failed for ${params.organizationName} (${params.label})`
+        : `New paid VPS order from ${params.organizationName}: ${params.planName} (${price})`,
+      heading: isFailed ? `VPS Provisioning Failed: ${params.label}` : `New Paid VPS Order: ${params.planName}`,
+      intro: isFailed
+        ? `A paid VPS order for ${params.organizationName} failed during upstream provisioning. Open Admin → VPS Servers to inspect the error and click Retry Provision or issue a refund.`
+        : `${params.organizationName} (${params.clientEmail}) just paid ${price} for a ${params.osName} server (${params.regionName}). Automated provisioning has started.`,
+      badge: { label: isFailed ? 'Provision Failed' : 'New VPS Sale', tone: isFailed ? 'red' : 'green' },
+      rows: [
+        { label: 'Organization', value: params.organizationName },
+        { label: 'Client Email', value: params.clientEmail },
+        { label: 'Server Label', value: params.label },
+        { label: 'Plan & Rate', value: `${params.planName} · ${price}` },
+        { label: 'OS & Region', value: `${params.osName} · ${params.regionName}` },
+        { label: 'VPS ID', value: params.vpsId, monospace: true },
+      ],
+      ...(isFailed && params.errorMessage
+        ? { callout: { title: 'Provider Error', body: params.errorMessage, tone: 'danger' as const } }
+        : {}),
+      cta: {
+        label: 'Open Admin VPS Operations',
+        url: `${this.webUrl}/admin/vps`,
+      },
+      footerCategory: 'Admin Operations Alert',
+    });
+
+    return this.send({
+      to: recipients,
+      subject: isFailed
+        ? `[ACTION REQUIRED] VPS Provisioning Failed — ${params.organizationName}`
+        : `New VPS Order (${price}) — ${params.organizationName}`,
+      channel: 'notifications',
+      ...rendered,
+    });
+  }
+
   async sendNotificationEmail(params: {
     to: string | string[];
     type: string;

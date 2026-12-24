@@ -53,6 +53,8 @@ const envSchema = z.object({
   DATABASEMART_VPS_PRIVATE_KEY: optionalString,
   DATABASEMART_VPS_PUBLIC_HOST: optionalString,
 
+  VULTR_API_KEY: optionalString,
+
   MONGODB_ATLAS_CLIENT_ID: optionalString,
   MONGODB_ATLAS_CLIENT_SECRET: optionalString,
 
@@ -116,6 +118,7 @@ export interface CloudbaseConfig {
     privateKey?: string;
     publicHost?: string;
   };
+  vultr: { apiKey?: string };
   atlas: { clientId?: string; clientSecret?: string };
   supabase: { accessToken?: string; organizationSlug?: string };
   aws: { accessKeyId?: string; secretAccessKey?: string; region?: string };
@@ -142,6 +145,7 @@ export interface CloudbaseConfig {
     isSupabaseConfigured: boolean;
     isAwsRdsConfigured: boolean;
     isR2Configured: boolean;
+    isVultrConfigured: boolean;
     isRedisConfigured: boolean;
     isEmailConfigured: boolean;
     isTelemetryConfigured: boolean;
@@ -242,6 +246,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       privateKey: e.DATABASEMART_VPS_PRIVATE_KEY,
       publicHost: e.DATABASEMART_VPS_PUBLIC_HOST,
     },
+    vultr: { apiKey: e.VULTR_API_KEY },
     atlas: { clientId: e.MONGODB_ATLAS_CLIENT_ID, clientSecret: e.MONGODB_ATLAS_CLIENT_SECRET },
     supabase: { accessToken: e.SUPABASE_ACCESS_TOKEN, organizationSlug: e.SUPABASE_ORGANIZATION_SLUG },
     aws: { accessKeyId: e.AWS_ACCESS_KEY_ID, secretAccessKey: e.AWS_SECRET_ACCESS_KEY, region: e.AWS_REGION },
@@ -282,6 +287,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       isSupabaseConfigured: Boolean(e.SUPABASE_ACCESS_TOKEN),
       isAwsRdsConfigured: Boolean(e.AWS_REGION && ((e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || false)),
       isR2Configured: Boolean(e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_ACCESS_KEY_ID && e.CLOUDFLARE_SECRET_ACCESS_KEY),
+      isVultrConfigured: Boolean(e.VULTR_API_KEY),
       isRedisConfigured: Boolean(e.REDIS_URL),
       isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY || (e.SMTP_HOST && e.SMTP_USER && e.SMTP_PASS)),
       isTelemetryConfigured: Boolean(e.OTEL_EXPORTER_OTLP_ENDPOINT),

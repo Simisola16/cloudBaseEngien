@@ -1,4 +1,4 @@
-import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import {
   billingIntervalDurationMs,
   buildCloudbaseTxRef,
@@ -12,6 +12,7 @@ import { AppConfigService } from '../common/config.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { BillingService } from './billing.service';
+import { VpsService } from '../vps/vps.service';
 import { logger } from '../telemetry';
 
 const RENEWAL_CHECK_INTERVAL_MS = 2 * 60 * 1000;
@@ -36,6 +37,7 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
     private readonly billingService: BillingService,
     private readonly audit: AuditService,
     private readonly notifications: NotificationsService,
+    @Optional() private readonly vpsService?: VpsService,
   ) {}
 
   onModuleInit() {
@@ -279,6 +281,16 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
 
           summary.failed += 1;
         }
+      }
+      // Also run standalone Cloud VPS monthly renewals, scheduled cancellations, and unpaid suspension dunning
+      if (this.vpsService) {
+        const vpsSummary = await this.vpsService.runVpsRenewalCycle(organizationId).catch((err) => {
+          logger.warn({ err: (err as Error).message }, 'VPS auto-billing cycle warning');
+          return { checked: 0, renewed: 0, canceledAtEnd: 0, suspended: 0, terminatedUnpaid: 0, failed: 0 };
+        });
+        summary.checked += vpsSummary.checked;
+        summary.renewedVault += vpsSummary.renewed;
+        summary.failed += vpsSummary.failed;
       }
     } finally {
       this.running = false;
