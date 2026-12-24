@@ -17,6 +17,7 @@ import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
 import { AppError } from '../common/errors';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../notifications/email.service';
 
 export interface RequestMeta {
   ip?: string;
@@ -30,6 +31,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
     private readonly audit: AuditService,
+    private readonly emailService: EmailService,
   ) {}
 
   private serializeUser(u: {
@@ -115,6 +117,17 @@ export class AuthService {
       requestId: meta.requestId,
     });
 
+    if (!this.appConfig.config.isTest) {
+      void this.emailService
+        .sendWelcomeVerifyEmail({
+          to: user.email,
+          name: user.name,
+          organizationName: org.name,
+          verificationToken: verification.token,
+        })
+        .catch(() => {});
+    }
+
     const devVerificationUrl =
       this.appConfig.config.isDevelopment || this.appConfig.config.isTest
         ? `${this.appConfig.config.webPublicUrl}/auth/verify-email?token=${verification.token}`
@@ -136,10 +149,13 @@ export class AuthService {
       throw new AppError('VALIDATION_FAILED', 'Verification token is invalid or expired.', HttpStatus.BAD_REQUEST);
     }
     await this.prisma.verificationToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
-    await this.prisma.user.update({
+    const verifiedUser = await this.prisma.user.update({
       where: { id: row.userId },
       data: { emailVerifiedAt: new Date(), status: 'ACTIVE' },
     });
+    if (!this.appConfig.config.isTest) {
+      void this.emailService.sendEmailVerifiedEmail({ to: verifiedUser.email, name: verifiedUser.name }).catch(() => {});
+    }
     return { verified: true };
   }
 
@@ -302,6 +318,11 @@ export class AuthService {
         expiresAt: new Date(Date.now() + 60 * 60 * 1000),
       },
     });
+    if (!this.appConfig.config.isTest) {
+      void this.emailService
+        .sendPasswordResetEmail({ to: user.email, name: user.name, resetToken: reset.token })
+        .catch(() => {});
+    }
     return {
       sent: true,
       ...(this.appConfig.config.isDevelopment || this.appConfig.config.isTest ? { devResetToken: reset.token } : {}),
@@ -317,9 +338,15 @@ export class AuthService {
     }
     const passwordHash = await hashPassword(newPassword, this.appConfig.config.isTest ? 4 : 12);
     await this.prisma.verificationToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
-    await this.prisma.user.update({ where: { id: row.userId }, data: { passwordHash, failedLoginCount: 0, lockedUntil: null } });
+    const updatedUser = await this.prisma.user.update({
+      where: { id: row.userId },
+      data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+    });
     // Revoke all active sessions on password reset
     await this.prisma.session.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    if (!this.appConfig.config.isTest) {
+      void this.emailService.sendPasswordChangedEmail({ to: updatedUser.email, name: updatedUser.name }).catch(() => {});
+    }
     return { reset: true };
   }
 

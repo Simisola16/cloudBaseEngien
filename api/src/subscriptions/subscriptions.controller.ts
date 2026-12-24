@@ -15,6 +15,7 @@ import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
 import { AuditService } from '../audit/audit.service';
 import { AppError } from '../common/errors';
+import { EmailService } from '../notifications/email.service';
 
 @ApiTags('Plans & Subscriptions')
 @Controller()
@@ -23,6 +24,7 @@ export class SubscriptionsController {
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
     private readonly audit: AuditService,
+    private readonly emailService: EmailService,
   ) {}
 
   private serializePlan(p: {
@@ -616,6 +618,7 @@ export class SubscriptionsController {
   ) {
     const current = await this.prisma.subscription.findFirst({
       where: { organizationId: auth.organizationId!, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
+      include: { plan: true, organization: { include: { owner: { select: { email: true } } } } },
     });
     if (!current) {
       throw new AppError('CONFLICT', 'No active subscription to cancel.', HttpStatus.CONFLICT);
@@ -654,6 +657,25 @@ export class SubscriptionsController {
       ipAddress: req.ip,
       requestId: req.requestId,
     });
+    if (!this.appConfig.config.isTest) {
+      const recipient = current.organization.billingEmail || current.organization.owner?.email || auth.email;
+      void this.emailService
+        .sendSubscriptionCanceledEmail({
+          to: recipient,
+          organizationName: current.organization.name,
+          planName: current.plan.name,
+          atPeriodEnd,
+          periodEndDate: current.currentPeriodEnd
+            ? new Date(current.currentPeriodEnd).toLocaleDateString('en-US', {
+                year: 'numeric',
+                month: 'short',
+                day: '2-digit',
+                timeZone: 'UTC',
+              })
+            : undefined,
+        })
+        .catch(() => {});
+    }
     return { canceled: true, atPeriodEnd };
   }
 

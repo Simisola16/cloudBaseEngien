@@ -5,25 +5,35 @@ import { contactSalesSchema } from '@cloudbase/shared';
 import { CurrentAuth, Public, RequireOrg, RequirePermissions, type AuthContext } from '../common/auth.guard';
 import { PrismaService } from '../common/prisma.service';
 import { AppError } from '../common/errors';
+import { EmailService } from '../notifications/email.service';
 
 @ApiTags('Support')
 @Controller()
 export class SupportController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly emailService: EmailService,
+  ) {}
 
   @Public()
   @Post('contact-sales')
   async contactSales(@Body() rawInput: unknown) {
     const input = contactSalesSchema.parse(rawInput);
+    const cleanName = sanitizePlainText(input.name, 100);
+    const cleanEmail = input.email.toLowerCase().trim();
+    const cleanCompany = sanitizePlainText(input.company, 120);
     await this.prisma.contactSalesLead.create({
       data: {
-        name: sanitizePlainText(input.name, 100),
-        email: input.email.toLowerCase().trim(),
-        company: sanitizePlainText(input.company, 120),
+        name: cleanName,
+        email: cleanEmail,
+        company: cleanCompany,
         teamSize: input.teamSize ? sanitizePlainText(input.teamSize, 40) : null,
         message: sanitizePlainText(input.message, 4000),
       },
     });
+    void this.emailService
+      .sendContactSalesConfirmationEmail({ to: cleanEmail, name: cleanName, company: cleanCompany })
+      .catch(() => {});
     return { received: true };
   }
 
@@ -91,6 +101,16 @@ export class SupportController {
         attachments: (body.attachments ?? []) as never,
       },
     });
+    void this.emailService
+      .sendSupportTicketCreatedEmail({
+        to: auth.email,
+        name: auth.name || 'Customer',
+        ticketId: ticket.id,
+        subject: ticket.subject,
+        category: String(ticket.category),
+        priority: String(ticket.priority),
+      })
+      .catch(() => {});
     return ticket;
   }
 

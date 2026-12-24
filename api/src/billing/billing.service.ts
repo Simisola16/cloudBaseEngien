@@ -998,6 +998,25 @@ export class BillingService {
       metadata: { brand: saved.brand, last4: saved.last4, autoChargeReady: saved.autoChargeReady, mode: body.mode },
     });
 
+    if (!this.appConfig.config.isTest) {
+      const orgInfo = await this.prisma.organization.findUnique({
+        where: { id: organizationId },
+        include: { owner: { select: { email: true } } },
+      });
+      const recipient = orgInfo?.billingEmail || orgInfo?.owner?.email;
+      if (orgInfo && recipient) {
+        void this.emailService
+          .sendPaymentMethodAddedEmail({
+            to: recipient,
+            organizationName: orgInfo.name,
+            brand: saved.brand,
+            last4: saved.last4,
+            isDefault: saved.isDefault,
+          })
+          .catch(() => {});
+      }
+    }
+
     return {
       paymentMethod: this.sanitizePaymentMethod(saved),
       settledAmountCents: 0,
@@ -1337,6 +1356,7 @@ export class BillingService {
 
     const result = await this.emailService.send({
       to: recipient,
+      channel: 'billing',
       subject: template.subject,
       html: template.html,
       text: template.text,
@@ -1360,6 +1380,7 @@ export class BillingService {
         title: `Invoice #${invoiceNumber} sent`,
         body: `Your PDF invoice was emailed to ${recipient}.`,
         metadata: { invoiceId: inv.id, invoiceNumber, recipient },
+        sendEmail: false,
       });
     }
 

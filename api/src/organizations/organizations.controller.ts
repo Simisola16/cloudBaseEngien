@@ -7,6 +7,7 @@ import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
 import { AppError } from '../common/errors';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../notifications/email.service';
 
 @ApiTags('Organizations')
 @ApiBearerAuth()
@@ -16,6 +17,7 @@ export class OrganizationsController {
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
     private readonly audit: AuditService,
+    private readonly emailService: EmailService,
   ) {}
 
   private async requireMembership(userId: string, orgId: string) {
@@ -246,6 +248,17 @@ export class OrganizationsController {
       ipAddress: req.ip,
       requestId: req.requestId,
     });
+    if (!this.appConfig.config.isTest) {
+      void this.emailService
+        .sendTeamInvitationEmail({
+          to: email,
+          inviterName: auth.name || auth.email,
+          organizationName: actor.organization.name,
+          role: body.role,
+          inviteToken: token.token,
+        })
+        .catch(() => {});
+    }
     const devAcceptUrl =
       this.appConfig.config.isDevelopment || this.appConfig.config.isTest
         ? `${this.appConfig.config.webPublicUrl}/dashboard/team?invite=${token.token}`

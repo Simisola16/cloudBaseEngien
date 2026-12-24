@@ -245,7 +245,7 @@ export class ProvisioningService {
       userId: params.actorId,
       type: 'provisioning.queued',
       title: `Deployment "${instance.name}" queued`,
-      body: `Cloudbase has queued your ${engine} deployment on ${provider.name}. Readiness will update once confirmed by the provider.`,
+      body: `Database Orbit has queued your ${engine} deployment on ${provider.name}. Readiness will update once confirmed by the provider.`,
       metadata: { instanceId: instance.id, jobId: job.id },
     });
 

@@ -20,6 +20,7 @@ import { AppError } from '../common/errors';
 import { paginated } from '../common/envelope';
 import { computePresenceStatus } from '../presence/presence.service';
 import { BillingService } from '../billing/billing.service';
+import { EmailService } from '../notifications/email.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -33,6 +34,7 @@ export class AdminController {
     private readonly queue: QueueService,
     private readonly audit: AuditService,
     private readonly billingService: BillingService,
+    private readonly emailService: EmailService,
   ) {}
 
   // ────────────────────────── Overview ──────────────────────────
@@ -281,6 +283,9 @@ export class AdminController {
       ipAddress: req.ip,
       requestId: req.requestId,
     });
+    void this.emailService
+      .sendAccountStatusEmail({ to: target.email, name: target.name, suspended: true, reason })
+      .catch(() => {});
     return { suspended: true };
   }
 
@@ -293,7 +298,7 @@ export class AdminController {
     @Req() req: AuthedRequest,
   ) {
     const reason = sanitizePlainText(body?.reason ?? 'Account reactivated by administrator', 500);
-    await this.prisma.user.update({
+    const updatedUser = await this.prisma.user.update({
       where: { id },
       data: { status: 'ACTIVE', suspendedAt: null, suspendedReason: null, suspendedById: null },
     });
@@ -306,6 +311,9 @@ export class AdminController {
       ipAddress: req.ip,
       requestId: req.requestId,
     });
+    void this.emailService
+      .sendAccountStatusEmail({ to: updatedUser.email, name: updatedUser.name, suspended: false })
+      .catch(() => {});
     return { reactivated: true };
   }
 
@@ -978,9 +986,52 @@ export class AdminController {
       data: { ticketId: id, authorId: auth.userId, body: text, isInternal: Boolean(body.isInternal) },
     });
     if (!body.isInternal) {
-      await this.prisma.supportTicket.update({ where: { id }, data: { status: 'PENDING_CUSTOMER', updatedAt: new Date() } });
+      const ticket = await this.prisma.supportTicket.update({
+        where: { id },
+        data: { status: 'PENDING_CUSTOMER', updatedAt: new Date() },
+        include: { createdBy: { select: { name: true, email: true } } },
+      });
+      if (ticket.createdBy?.email) {
+        void this.emailService
+          .sendSupportTicketReplyEmail({
+            to: ticket.createdBy.email,
+            name: ticket.createdBy.name || 'Customer',
+            ticketId: ticket.id,
+            ticketSubject: ticket.subject,
+            replyAuthor: auth.name || 'Database Orbit Support',
+            replyBody: text,
+          })
+          .catch(() => {});
+      }
     }
     return msg;
+  }
+
+  @Post('email/test')
+  @RequirePermissions('admin:write')
+  async sendTestEmail(
+    @CurrentAuth() auth: AuthContext,
+    @Body() body: { to?: string },
+  ) {
+    const target = body?.to?.trim();
+    if (!target || !target.includes('@')) {
+      throw new AppError('VALIDATION_FAILED', 'A valid recipient email address is required.', HttpStatus.BAD_REQUEST);
+    }
+    const result = await this.emailService.sendNotificationEmail({
+      to: target,
+      type: 'platform.test_email',
+      title: 'Database Orbit email delivery verified',
+      body: `This verification email confirms that Database Orbit transactional email notifications are active and delivering cleanly via ${this.emailService.isConfigured ? 'Resend' : 'the configured mail transport'}.`,
+      organizationName: 'Database Orbit Control Plane',
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.email.test',
+      resourceType: 'Email',
+      resourceId: target,
+      metadata: { sent: result.sent, provider: result.provider, messageId: result.messageId },
+    });
+    return result;
   }
 
   @Patch('support/tickets/:id')
