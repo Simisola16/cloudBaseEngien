@@ -2,7 +2,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import { loadConfig, type CloudbaseConfig } from '@cloudbase/config';
 import { SecretCipher } from '@cloudbase/security';
 import { FlutterwaveBilling, PayPalBilling, StripeBilling } from '@cloudbase/billing';
-import { ContaboClient, VultrClient } from '@cloudbase/providers';
+import { ContaboClient } from '@cloudbase/providers';
 
 @Injectable()
 export class AppConfigService {
@@ -11,7 +11,6 @@ export class AppConfigService {
   readonly paypal: PayPalBilling;
   readonly flutterwave: FlutterwaveBilling;
   readonly stripe: StripeBilling;
-  readonly vultr: VultrClient;
   readonly contabo: ContaboClient;
 
   constructor(@Optional() configOverride?: CloudbaseConfig) {
@@ -31,9 +30,6 @@ export class AppConfigService {
     this.stripe = new StripeBilling({
       secretKey: this.config.stripe.secretKey,
       webhookSecret: this.config.stripe.webhookSecret,
-    });
-    this.vultr = new VultrClient({
-      apiKey: this.config.vultr.apiKey,
     });
     this.contabo = new ContaboClient({
       clientId: this.config.contabo.clientId,

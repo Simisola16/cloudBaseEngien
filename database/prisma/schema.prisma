@@ -1226,8 +1226,8 @@ model VpsPlan {
   code                      String        @unique
   name                      String
   description               String?
-  /// Upstream VPS product ID (e.g. Contabo "V153"-"V158" or legacy Vultr slug). Admin-only.
-  vultrPlanId               String
+  /// Contabo Cloud VPS product ID (e.g. "V153"-"V158"). Admin-only.
+  contaboProductId          String
   vcpu                      Int
   ramMb                     Int
   diskGb                    Int
@@ -1267,10 +1267,10 @@ model VpsInstance {
   osCode             String
   osName             String
   osFamily           VpsOsFamily    @default(LINUX)
-  vultrOsId          Int?
+  contaboImageId     String?
   regionCode         String
   regionName         String
-  vultrInstanceId    String?        @unique
+  contaboInstanceId  String?        @unique
   status             VpsStatus      @default(PENDING_PAYMENT)
   statusMessage      String?
   mainIp             String?

@@ -27,7 +27,7 @@ export class VpsAdminController {
   @RequirePermissions('admin:providers')
   @HttpCode(HttpStatus.OK)
   async testConnection() {
-    return this.vpsService.testVultrConnection();
+    return this.vpsService.testContaboConnection();
   }
 
   @Get('vps')

@@ -53,7 +53,6 @@ const envSchema = z.object({
   DATABASEMART_VPS_PRIVATE_KEY: optionalString,
   DATABASEMART_VPS_PUBLIC_HOST: optionalString,
 
-  VULTR_API_KEY: optionalString,
   CONTABO_CLIENT_ID: optionalString,
   CONTABO_CLIENT_SECRET: optionalString,
   CONTABO_API_USER: optionalString,
@@ -122,7 +121,6 @@ export interface CloudbaseConfig {
     privateKey?: string;
     publicHost?: string;
   };
-  vultr: { apiKey?: string };
   contabo: { clientId?: string; clientSecret?: string; apiUser?: string; apiPassword?: string };
   atlas: { clientId?: string; clientSecret?: string };
   supabase: { accessToken?: string; organizationSlug?: string };
@@ -150,7 +148,6 @@ export interface CloudbaseConfig {
     isSupabaseConfigured: boolean;
     isAwsRdsConfigured: boolean;
     isR2Configured: boolean;
-    isVultrConfigured: boolean;
     isContaboConfigured: boolean;
     isRedisConfigured: boolean;
     isEmailConfigured: boolean;
@@ -252,7 +249,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       privateKey: e.DATABASEMART_VPS_PRIVATE_KEY,
       publicHost: e.DATABASEMART_VPS_PUBLIC_HOST,
     },
-    vultr: { apiKey: e.VULTR_API_KEY },
     contabo: {
       clientId: e.CONTABO_CLIENT_ID,
       clientSecret: e.CONTABO_CLIENT_SECRET,
@@ -299,7 +295,6 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       isSupabaseConfigured: Boolean(e.SUPABASE_ACCESS_TOKEN),
       isAwsRdsConfigured: Boolean(e.AWS_REGION && ((e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || false)),
       isR2Configured: Boolean(e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_ACCESS_KEY_ID && e.CLOUDFLARE_SECRET_ACCESS_KEY),
-      isVultrConfigured: Boolean(e.VULTR_API_KEY),
       isContaboConfigured: Boolean(e.CONTABO_CLIENT_ID && e.CONTABO_CLIENT_SECRET && e.CONTABO_API_USER && e.CONTABO_API_PASSWORD),
       isRedisConfigured: Boolean(e.REDIS_URL),
       isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY || (e.SMTP_HOST && e.SMTP_USER && e.SMTP_PASS)),

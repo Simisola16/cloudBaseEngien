@@ -1,5 +1,4 @@
 import { randomBytes, randomUUID } from 'crypto';
-import { CURATED_VPS_OPERATING_SYSTEMS, type VultrCatalogOs, type VultrCatalogRegion } from './vultr.client';
 
 /**
  * Production Contabo REST API v1 Client (OAuth2 password grant + /v1/compute/instances + /v1/secrets).
@@ -20,7 +19,75 @@ export class ContaboApiError extends Error {
   }
 }
 
-export const CONTABO_VPS_REGIONS: VultrCatalogRegion[] = [
+export interface ContaboCatalogOs {
+  code: string;
+  name: string;
+  family: 'LINUX' | 'WINDOWS';
+  description: string;
+  /** Case-insensitive matchers against Contabo's standard OS image names. */
+  matchPatterns: RegExp[];
+}
+
+export interface ContaboCatalogRegion {
+  code: string;
+  name: string;
+  country: string;
+  continent: string;
+}
+
+export const CURATED_VPS_OPERATING_SYSTEMS: ContaboCatalogOs[] = [
+  {
+    code: 'ubuntu-24.04',
+    name: 'Ubuntu 24.04 LTS x64',
+    family: 'LINUX',
+    description: 'Latest Ubuntu long-term support release — ideal for web apps, Docker, and production APIs.',
+    matchPatterns: [/ubuntu\s*24\.04\s*lts/i, /ubuntu\s*24\.04/i],
+  },
+  {
+    code: 'ubuntu-22.04',
+    name: 'Ubuntu 22.04 LTS x64',
+    family: 'LINUX',
+    description: 'Battle-tested Ubuntu 22.04 LTS with broad software compatibility.',
+    matchPatterns: [/ubuntu\s*22\.04\s*lts/i, /ubuntu\s*22\.04/i],
+  },
+  {
+    code: 'debian-12',
+    name: 'Debian 12 x64 (Bookworm)',
+    family: 'LINUX',
+    description: 'Lightweight, rock-solid Debian Linux with minimal overhead.',
+    matchPatterns: [/debian\s*12\b/i],
+  },
+  {
+    code: 'rocky-9',
+    name: 'Rocky Linux 9 x64',
+    family: 'LINUX',
+    description: 'Enterprise-grade RHEL-compatible Linux server distribution.',
+    matchPatterns: [/rocky\s*linux\s*9/i],
+  },
+  {
+    code: 'alma-9',
+    name: 'AlmaLinux 9 x64',
+    family: 'LINUX',
+    description: 'Binary-compatible RHEL 9 downstream server operating system.',
+    matchPatterns: [/almalinux\s*9/i],
+  },
+  {
+    code: 'windows-2022',
+    name: 'Windows Server 2022 Standard x64',
+    family: 'WINDOWS',
+    description: 'Licensed Windows Server 2022 with full Administrator Remote Desktop (RDP) access.',
+    matchPatterns: [/windows\s*(server\s*)?2022\s*standard/i, /windows\s*2022\s*x64/i],
+  },
+  {
+    code: 'windows-2025',
+    name: 'Windows Server 2025 Standard x64',
+    family: 'WINDOWS',
+    description: 'Latest licensed Windows Server 2025 with Administrator Remote Desktop (RDP) access.',
+    matchPatterns: [/windows\s*(server\s*)?2025\s*standard/i, /windows\s*2025\s*x64/i],
+  },
+];
+
+export const CONTABO_VPS_REGIONS: ContaboCatalogRegion[] = [
   { code: 'EU', name: 'European Union (Germany)', country: 'DE', continent: 'Europe' },
   { code: 'UK', name: 'United Kingdom (London)', country: 'GB', continent: 'Europe' },
   { code: 'US-central', name: 'United States (Central)', country: 'US', continent: 'North America' },
@@ -84,7 +151,7 @@ const CONTABO_EXACT_IMAGE_NAMES: Record<string, string[]> = {
 
 const PAID_ADDON_IMAGE_RE = /(cpanel|plesk|cuda|docker|webmin|cloudpanel|ispconfig)/i;
 
-const VULTR_TO_CONTABO_PRODUCT: Record<string, string> = {
+const LEGACY_SLUG_TO_CONTABO_PRODUCT: Record<string, string> = {
   'vc2-1c-1gb': 'V153',
   'vc2-1c-2gb': 'V153',
   'vc2-2c-4gb': 'V153',
@@ -102,8 +169,8 @@ export function mapRegionToContabo(regionCode: string): string {
 export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): string {
   const trimmed = planIdOrSlug.trim();
   if (/^V\d+$/i.test(trimmed)) return trimmed.toUpperCase();
-  if (VULTR_TO_CONTABO_PRODUCT[trimmed.toLowerCase()]) {
-    return VULTR_TO_CONTABO_PRODUCT[trimmed.toLowerCase()];
+  if (LEGACY_SLUG_TO_CONTABO_PRODUCT[trimmed.toLowerCase()]) {
+    return LEGACY_SLUG_TO_CONTABO_PRODUCT[trimmed.toLowerCase()];
   }
   if (vcpu != null) {
     if (vcpu >= 16) return 'V157';
@@ -397,7 +464,7 @@ export class ContaboClient {
   }
 
   /** Resolves a curated OS code (e.g. `ubuntu-24.04` or `windows-2022`) to Contabo's clean base OS image UUID (never paid cPanel/Plesk add-ons). */
-  async resolveImageId(osCode: string): Promise<{ os: VultrCatalogOs; imageId: string }> {
+  async resolveImageId(osCode: string): Promise<{ os: ContaboCatalogOs; imageId: string }> {
     const os = CURATED_VPS_OPERATING_SYSTEMS.find((o) => o.code === osCode);
     if (!os) {
       throw new ContaboApiError('INVALID_OS', `Unsupported operating system "${osCode}".`, 400, false);
