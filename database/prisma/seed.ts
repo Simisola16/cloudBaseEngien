@@ -818,139 +818,137 @@ async function seedSuperAdmin(): Promise<void> {
 }
 
 async function seedVpsPlans(): Promise<void> {
-  const deletedSetting = await prisma.systemSetting.findUnique({ where: { key: 'vps.deletedPlanCodes' } });
+  const [deletedSetting, appliedSetting] = await Promise.all([
+    prisma.systemSetting.findUnique({ where: { key: 'vps.deletedPlanCodes' } }),
+    prisma.systemSetting.findUnique({ where: { key: 'vps.custom5TierPricingApplied' } }),
+  ]);
   const deletedCodes = new Set<string>(
     Array.isArray(deletedSetting?.value) ? (deletedSetting!.value as unknown[]).map((v) => String(v)) : [],
   );
+  const shouldApplyCustom5 = appliedSetting?.value !== true;
 
   const VPS_PLAN_SEEDS = [
     {
-      code: 'vps-nano',
-      name: 'Cloud Nano',
-      description: 'Lightweight Linux cloud VPS for bots, staging environments, proxies, and small web apps.',
-      vultrPlanId: 'vc2-1c-1gb',
-      vcpu: 1,
-      ramMb: 1024,
-      diskGb: 25,
-      bandwidthGb: 1000,
-      monthlyPriceCents: 800,
-      windowsMonthlyPriceCents: null,
-      estimatedCostCents: 500,
-      estimatedWindowsCostCents: null,
+      code: 'vps-core-4',
+      name: 'Cloud Core 4',
+      description: '4 CPU Cores, 8 GB RAM, 80 GB SSD, and 200 Mbps dedicated connectivity for Linux or Windows.',
+      vultrPlanId: 'vc2-4c-8gb',
+      vcpu: 4,
+      ramMb: 8192,
+      diskGb: 80,
+      bandwidthGb: 200,
+      monthlyPriceCents: 2200,
+      windowsMonthlyPriceCents: 2200,
+      estimatedCostCents: 1200,
+      estimatedWindowsCostCents: 1200,
       highlights: [
-        '1 vCPU · 1 GB RAM · 25 GB SSD',
-        '1 TB monthly transfer · Dedicated IPv4',
-        'Full root SSH access (Ubuntu, Debian, Rocky, Alma)',
+        '4 CPU Cores · 8 GB RAM · 80 GB SSD',
+        '200 Mbps Unmetered Network · Dedicated IPv4',
+        'Full Linux SSH or Windows RDP Administrator access',
         'Self-service Start, Stop, Reboot & OS Reinstall',
       ],
       sortOrder: 1,
     },
     {
-      code: 'vps-starter',
-      name: 'Cloud Starter',
-      description: 'Balanced Linux VPS for production websites, APIs, and Docker stacks.',
-      vultrPlanId: 'vc2-1c-2gb',
-      vcpu: 1,
-      ramMb: 2048,
-      diskGb: 55,
-      bandwidthGb: 2000,
-      monthlyPriceCents: 1500,
-      windowsMonthlyPriceCents: null,
-      estimatedCostCents: 1000,
-      estimatedWindowsCostCents: null,
+      code: 'vps-core-14',
+      name: 'Cloud Core 14',
+      description: '14 CPU Cores, 14 GB RAM, 1,200 GB SSD, and 300 Mbps speed for demanding workloads.',
+      vultrPlanId: 'vc2-6c-16gb',
+      vcpu: 14,
+      ramMb: 14336,
+      diskGb: 1200,
+      bandwidthGb: 300,
+      monthlyPriceCents: 6000,
+      windowsMonthlyPriceCents: 6000,
+      estimatedCostCents: 3800,
+      estimatedWindowsCostCents: 3800,
       highlights: [
-        '1 vCPU · 2 GB RAM · 55 GB SSD',
-        '2 TB monthly transfer · Dedicated IPv4',
-        'Instant Linux deployment across 12 global regions',
-        'Instant PDF invoices & automated monthly billing',
+        '14 CPU Cores · 14 GB RAM · 1,200 GB SSD',
+        '300 Mbps Unmetered Network · Dedicated IPv4',
+        'Full Linux SSH or Windows RDP Administrator access',
+        'Self-service Start, Stop, Reboot & OS Reinstall',
       ],
       sortOrder: 2,
     },
     {
-      code: 'vps-standard',
-      name: 'Cloud Standard',
-      description: 'Production-ready Linux or licensed Windows Server RDP VPS with 4 GB RAM.',
-      vultrPlanId: 'vc2-2c-4gb',
-      vcpu: 2,
-      ramMb: 4096,
-      diskGb: 80,
-      bandwidthGb: 3000,
-      monthlyPriceCents: 2900,
-      windowsMonthlyPriceCents: 7500,
-      estimatedCostCents: 2000,
-      estimatedWindowsCostCents: 5200,
+      code: 'vps-core-16',
+      name: 'Cloud Core 16',
+      description: '16 CPU Cores, 40 GB RAM, 1,200 GB SSD, and 500 Mbps speed for production apps and remote teams.',
+      vultrPlanId: 'vc2-8c-32gb',
+      vcpu: 16,
+      ramMb: 40960,
+      diskGb: 1200,
+      bandwidthGb: 500,
+      monthlyPriceCents: 7200,
+      windowsMonthlyPriceCents: 7200,
+      estimatedCostCents: 4600,
+      estimatedWindowsCostCents: 4600,
       highlights: [
-        '2 vCPU · 4 GB RAM · 80 GB SSD',
-        '3 TB monthly transfer · Dedicated IPv4',
-        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
-        'Full Start, Stop, Reboot & 1-click OS Reinstall',
+        '16 CPU Cores · 40 GB RAM · 1,200 GB SSD',
+        '500 Mbps Unmetered Network · Dedicated IPv4',
+        'Full Linux SSH or Windows RDP Administrator access',
+        'Instant PDF invoicing & automated monthly billing',
       ],
       sortOrder: 3,
     },
     {
-      code: 'vps-pro',
-      name: 'Cloud Pro',
-      description: 'High-performance 4 vCPU / 8 GB RAM server for busy apps, trading bots, and Windows RDP workloads.',
-      vultrPlanId: 'vc2-4c-8gb',
-      vcpu: 4,
-      ramMb: 8192,
-      diskGb: 160,
-      bandwidthGb: 4000,
-      monthlyPriceCents: 5900,
-      windowsMonthlyPriceCents: 14500,
-      estimatedCostCents: 4000,
-      estimatedWindowsCostCents: 10400,
+      code: 'vps-pro-16',
+      name: 'Cloud Pro 16',
+      description: '16 CPU Cores, 60 GB RAM, 1,800 GB SSD, and 750 Mbps high-throughput compute.',
+      vultrPlanId: 'vc2-16c-64gb',
+      vcpu: 16,
+      ramMb: 61440,
+      diskGb: 1800,
+      bandwidthGb: 750,
+      monthlyPriceCents: 8000,
+      windowsMonthlyPriceCents: 8000,
+      estimatedCostCents: 5200,
+      estimatedWindowsCostCents: 5200,
       highlights: [
-        '4 vCPU · 8 GB RAM · 160 GB SSD',
-        '4 TB monthly transfer · Dedicated IPv4',
-        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
-        'Dedicated root/Administrator credentials & instant PDF invoicing',
+        '16 CPU Cores · 60 GB RAM · 1,800 GB SSD',
+        '750 Mbps Unmetered Network · Dedicated IPv4',
+        'Full Linux SSH or Windows RDP Administrator access',
+        'Priority support & full lifecycle power controls',
       ],
       sortOrder: 4,
     },
     {
-      code: 'vps-business',
-      name: 'Cloud Business',
-      description: 'Heavy-duty 6 vCPU / 16 GB RAM server for agencies, multi-tenant apps, and remote Windows teams.',
-      vultrPlanId: 'vc2-6c-16gb',
-      vcpu: 6,
-      ramMb: 16384,
-      diskGb: 320,
-      bandwidthGb: 5000,
-      monthlyPriceCents: 11500,
-      windowsMonthlyPriceCents: 24900,
-      estimatedCostCents: 8000,
-      estimatedWindowsCostCents: 17600,
+      code: 'vps-ultra-16',
+      name: 'Cloud Ultra 16',
+      description: 'Flagship 16 CPU Cores, 64 GB RAM, 1,800 GB SSD, and 900 Mbps enterprise cloud server.',
+      vultrPlanId: 'vc2-16c-64gb',
+      vcpu: 16,
+      ramMb: 65536,
+      diskGb: 1800,
+      bandwidthGb: 900,
+      monthlyPriceCents: 8700,
+      windowsMonthlyPriceCents: 8700,
+      estimatedCostCents: 5800,
+      estimatedWindowsCostCents: 5800,
       highlights: [
-        '6 vCPU · 16 GB RAM · 320 GB SSD',
-        '5 TB monthly transfer · Dedicated IPv4',
-        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
-        'Priority engineering support & self-service lifecycle controls',
+        '16 CPU Cores · 64 GB RAM · 1,800 GB SSD',
+        '900 Mbps Unmetered Network · Dedicated IPv4',
+        'Full Linux SSH or Windows RDP Administrator access',
+        'Priority engineering support & automated monthly billing',
       ],
       sortOrder: 5,
     },
-    {
-      code: 'vps-ultra',
-      name: 'Cloud Ultra',
-      description: 'Maximum compute 8 vCPU / 32 GB RAM / 640 GB SSD cloud server for enterprise Linux or Windows workloads.',
-      vultrPlanId: 'vc2-8c-32gb',
-      vcpu: 8,
-      ramMb: 32768,
-      diskGb: 640,
-      bandwidthGb: 6000,
-      monthlyPriceCents: 22900,
-      windowsMonthlyPriceCents: 38900,
-      estimatedCostCents: 16000,
-      estimatedWindowsCostCents: 28800,
-      highlights: [
-        '8 vCPU · 32 GB RAM · 640 GB SSD',
-        '6 TB monthly transfer · Dedicated IPv4',
-        'Linux SSH or Licensed Windows Server 2022/2025 RDP',
-        'Full root/Administrator access & priority SLA support',
-      ],
-      sortOrder: 6,
-    },
   ];
+
+  // One-time cleanup of previous 6 baseline plans so only the owner's exact 5 tiers display
+  if (shouldApplyCustom5) {
+    const legacyCodes = ['vps-nano', 'vps-starter', 'vps-standard', 'vps-pro', 'vps-business', 'vps-ultra'];
+    for (const oldCode of legacyCodes) {
+      const oldPlan = await prisma.vpsPlan.findUnique({ where: { code: oldCode } });
+      if (!oldPlan) continue;
+      const inUse = await prisma.vpsInstance.count({ where: { planId: oldPlan.id } });
+      if (inUse === 0) {
+        await prisma.vpsPlan.delete({ where: { id: oldPlan.id } });
+      } else {
+        await prisma.vpsPlan.update({ where: { id: oldPlan.id }, data: { isActive: false, isPublic: false } });
+      }
+    }
+  }
 
   for (const plan of VPS_PLAN_SEEDS) {
     if (deletedCodes.has(plan.code)) continue;
@@ -963,7 +961,24 @@ async function seedVpsPlans(): Promise<void> {
           isPublic: true,
         },
       });
+    } else if (shouldApplyCustom5) {
+      await prisma.vpsPlan.update({
+        where: { id: existing.id },
+        data: { ...plan, isActive: true, isPublic: true },
+      });
     }
+  }
+
+  if (shouldApplyCustom5) {
+    await prisma.systemSetting.upsert({
+      where: { key: 'vps.custom5TierPricingApplied' },
+      update: { value: true as never },
+      create: {
+        key: 'vps.custom5TierPricingApplied',
+        value: true as never,
+        description: 'Marks one-time migration to the owner 5-tier VPS pricing ($22 / $60 / $72 / $80 / $87).',
+      },
+    });
   }
 }
 
