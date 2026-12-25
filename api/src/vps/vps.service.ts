@@ -64,6 +64,14 @@ function toSafeHostname(raw: string): string {
   return clean && /^[a-z0-9]/.test(clean) ? clean : `srv-${Date.now().toString(36)}`;
 }
 
+/** Scrubs upstream vendor names from any message shown to customers so the platform remains 100% white-label. */
+function sanitizeClientFacingError(raw: string): string {
+  return raw
+    .replace(/\b(contabo|vultr|cntb)\b/gi, 'cloud infrastructure')
+    .replace(/https?:\/\/[^\s]*contabo[^\s]*/gi, 'cloud infrastructure')
+    .trim();
+}
+
 @Injectable()
 export class VpsService {
   constructor(
@@ -795,13 +803,14 @@ export class VpsService {
       return updated;
     } catch (err) {
       const msg = (err as Error).message || 'Upstream cloud server provisioning failed.';
+      const clientSafeMsg = sanitizeClientFacingError(msg);
       logger.error({ vpsId: vps.id, err: msg }, 'Contabo VPS provisioning failed');
 
       const failed = await this.prisma.vpsInstance.update({
         where: { id: vps.id },
         data: {
           status: 'FAILED',
-          statusMessage: `Automatic deployment encountered an error: ${msg.slice(0, 260)}. Our engineering team has been alerted.`,
+          statusMessage: `Automatic deployment encountered an error: ${clientSafeMsg.slice(0, 220)}. Our engineering team has been alerted.`,
           provisionAttempts: { increment: 1 },
         },
         include: { plan: true },
@@ -1012,32 +1021,42 @@ export class VpsService {
     let statusMessage = vps.statusMessage;
     let encryptedPassword = vps.encryptedPassword;
 
-    if (params.action === 'start') {
-      await this.startUpstream(vps.contaboInstanceId);
-      nextStatus = 'ACTIVE';
-      statusMessage = 'Server started.';
-    } else if (params.action === 'stop') {
-      await this.stopUpstream(vps.contaboInstanceId);
-      nextStatus = 'STOPPED';
-      statusMessage = 'Server powered off. Billing continues until canceled.';
-    } else if (params.action === 'reboot') {
-      await this.rebootUpstream(vps.contaboInstanceId);
-      nextStatus = 'ACTIVE';
-      statusMessage = 'Reboot signal sent to server.';
-    } else if (params.action === 'reinstall') {
-      const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
-      const reinstalled = await this.appConfig.contabo.reinstallInstance({
-        instanceId,
-        imageId,
-        osFamily: vps.osFamily,
-      });
-      if (reinstalled.generatedPassword) {
-        encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.generatedPassword });
+    try {
+      if (params.action === 'start') {
+        await this.startUpstream(vps.contaboInstanceId);
+        nextStatus = 'ACTIVE';
+        statusMessage = 'Server started.';
+      } else if (params.action === 'stop') {
+        await this.stopUpstream(vps.contaboInstanceId);
+        nextStatus = 'STOPPED';
+        statusMessage = 'Server powered off. Billing continues until canceled.';
+      } else if (params.action === 'reboot') {
+        await this.rebootUpstream(vps.contaboInstanceId);
+        nextStatus = 'ACTIVE';
+        statusMessage = 'Reboot signal sent to server.';
+      } else if (params.action === 'reinstall') {
+        const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
+        const reinstalled = await this.appConfig.contabo.reinstallInstance({
+          instanceId,
+          imageId,
+          osFamily: vps.osFamily,
+        });
+        if (reinstalled.generatedPassword) {
+          encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.generatedPassword });
+        }
+        nextStatus = 'REINSTALLING';
+        statusMessage = `Reinstalling ${vps.osName}. A fresh root/Administrator password has been generated.`;
+      } else {
+        throw new AppError('VALIDATION_FAILED', 'Invalid server action.', HttpStatus.BAD_REQUEST);
       }
-      nextStatus = 'REINSTALLING';
-      statusMessage = `Reinstalling ${vps.osName}. A fresh root/Administrator password has been generated.`;
-    } else {
-      throw new AppError('VALIDATION_FAILED', 'Invalid server action.', HttpStatus.BAD_REQUEST);
+    } catch (err) {
+      if (err instanceof AppError) throw err;
+      logger.error({ vpsId: vps.id, action: params.action, err: (err as Error).message }, 'Client VPS action failed');
+      throw new AppError(
+        'INFRASTRUCTURE_ERROR',
+        'Could not complete the requested server action right now. Please try again in a moment.',
+        HttpStatus.BAD_GATEWAY,
+      );
     }
 
     const updated = await this.prisma.vpsInstance.update({
@@ -1144,7 +1163,16 @@ export class VpsService {
     }
 
     // Immediate termination — cancel/destroy upstream server immediately to stop wholesale billing
-    await this.terminateUpstream(vps.contaboInstanceId);
+    try {
+      await this.terminateUpstream(vps.contaboInstanceId);
+    } catch (err) {
+      logger.error({ vpsId: vps.id, err: (err as Error).message }, 'Client VPS termination failed');
+      throw new AppError(
+        'INFRASTRUCTURE_ERROR',
+        'Could not terminate the server right now. Please try again shortly or contact support.',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
     const updated = await this.prisma.vpsInstance.update({
       where: { id: vps.id },
       data: {
