@@ -1226,12 +1226,18 @@ model VpsPlan {
   code                      String        @unique
   name                      String
   description               String?
-  /// Upstream Vultr Cloud Compute plan slug, e.g. "vc2-2c-4gb".
+  /// Upstream VPS product ID (e.g. Contabo "V153"-"V158" or legacy Vultr slug). Admin-only.
   vultrPlanId               String
   vcpu                      Int
   ramMb                     Int
   diskGb                    Int
   bandwidthGb               Int
+  /// Admin-only allocated upstream hardware specs (shown only in Admin; never changes customer storefront display).
+  allocatedVcpu             Int?
+  allocatedRamMb            Int?
+  allocatedDiskGb           Int?
+  allocatedBandwidthGb      Int?
+  allocationNote            String?
   /// Linux retail price in USD cents / month.
   monthlyPriceCents         Int
   /// Windows retail price in USD cents / month (null = Windows not offered on this plan).

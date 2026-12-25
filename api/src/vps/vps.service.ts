@@ -31,6 +31,11 @@ export interface CreateVpsPlanPayload {
   ramMb: number;
   diskGb: number;
   bandwidthGb: number;
+  allocatedVcpu?: number | null;
+  allocatedRamMb?: number | null;
+  allocatedDiskGb?: number | null;
+  allocatedBandwidthGb?: number | null;
+  allocationNote?: string | null;
   monthlyPriceCents: number;
   windowsMonthlyPriceCents?: number | null;
   estimatedCostCents: number;
@@ -760,7 +765,7 @@ export class VpsService {
 
       if (this.activeProvider === 'contabo') {
         const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
-        const productId = mapPlanToContaboProductId(vps.plan.vultrPlanId, vps.plan.vcpu);
+        const productId = mapPlanToContaboProductId(vps.plan.vultrPlanId, vps.plan.allocatedVcpu ?? vps.plan.vcpu);
         const remote = await this.appConfig.contabo.createInstance({
           region: mapRegionToContabo(vps.regionCode),
           productId,
@@ -1725,6 +1730,52 @@ export class VpsService {
     return this.serializeAdminInstance(refreshed!);
   }
 
+  private serializeAdminPlan(
+    p: {
+      id: string;
+      code: string;
+      name: string;
+      description: string | null;
+      vultrPlanId: string;
+      vcpu: number;
+      ramMb: number;
+      diskGb: number;
+      bandwidthGb: number;
+      allocatedVcpu: number | null;
+      allocatedRamMb: number | null;
+      allocatedDiskGb: number | null;
+      allocatedBandwidthGb: number | null;
+      allocationNote: string | null;
+      monthlyPriceCents: number;
+      windowsMonthlyPriceCents: number | null;
+      estimatedCostCents: number;
+      estimatedWindowsCostCents: number | null;
+      highlights: string[];
+      isActive: boolean;
+      isPublic: boolean;
+      sortOrder: number;
+    },
+    liveInstanceCount: number,
+  ) {
+    return {
+      ...this.serializePlan(p),
+      id: p.id,
+      vultrPlanId: p.vultrPlanId,
+      contaboProductId: mapPlanToContaboProductId(p.vultrPlanId, p.allocatedVcpu ?? p.vcpu),
+      allocatedVcpu: p.allocatedVcpu,
+      allocatedRamMb: p.allocatedRamMb,
+      allocatedDiskGb: p.allocatedDiskGb,
+      allocatedBandwidthGb: p.allocatedBandwidthGb,
+      allocationNote: p.allocationNote,
+      estimatedCostCents: p.estimatedCostCents,
+      estimatedWindowsCostCents: p.estimatedWindowsCostCents,
+      isActive: p.isActive,
+      isPublic: p.isPublic,
+      sortOrder: p.sortOrder,
+      liveInstanceCount,
+    };
+  }
+
   async listAdminPlans() {
     const [plans, liveCounts] = await Promise.all([
       this.prisma.vpsPlan.findMany({ orderBy: [{ sortOrder: 'asc' }, { monthlyPriceCents: 'asc' }] }),
@@ -1735,17 +1786,7 @@ export class VpsService {
       }),
     ]);
     const countMap = new Map(liveCounts.map((c) => [c.planId, c._count._all]));
-    return plans.map((p) => ({
-      ...this.serializePlan(p),
-      id: p.id,
-      vultrPlanId: p.vultrPlanId,
-      estimatedCostCents: p.estimatedCostCents,
-      estimatedWindowsCostCents: p.estimatedWindowsCostCents,
-      isActive: p.isActive,
-      isPublic: p.isPublic,
-      sortOrder: p.sortOrder,
-      liveInstanceCount: countMap.get(p.id) ?? 0,
-    }));
+    return plans.map((p) => this.serializeAdminPlan(p, countMap.get(p.id) ?? 0));
   }
 
   async createAdminPlan(actorId: string, body: CreateVpsPlanPayload, reqMeta?: { ip?: string; requestId?: string }) {
@@ -1759,12 +1800,18 @@ export class VpsService {
     }
     const vultrPlanId = sanitizePlainText(body?.vultrPlanId ?? '', 60);
     if (!vultrPlanId) {
-      throw new AppError('VALIDATION_FAILED', 'Upstream Vultr plan ID (e.g. vc2-2c-4gb) is required.', HttpStatus.BAD_REQUEST);
+      throw new AppError('VALIDATION_FAILED', 'Upstream provider plan ID (e.g. V153–V158) is required.', HttpStatus.BAD_REQUEST);
     }
     const existing = await this.prisma.vpsPlan.findUnique({ where: { code } });
     if (existing) {
       throw new AppError('CONFLICT', `A VPS plan with code "${code}" already exists.`, HttpStatus.CONFLICT);
     }
+
+    const parseOptionalPositiveInt = (val: unknown, min: number): number | null => {
+      if (val === undefined || val === null || val === '') return null;
+      const n = Math.round(Number(val));
+      return Number.isFinite(n) && n >= min ? n : null;
+    };
 
     const created = await this.prisma.vpsPlan.create({
       data: {
@@ -1775,7 +1822,12 @@ export class VpsService {
         vcpu: Math.max(1, Math.round(Number(body.vcpu) || 1)),
         ramMb: Math.max(512, Math.round(Number(body.ramMb) || 1024)),
         diskGb: Math.max(10, Math.round(Number(body.diskGb) || 25)),
-        bandwidthGb: Math.max(100, Math.round(Number(body.bandwidthGb) || 1000)),
+        bandwidthGb: Math.max(10, Math.round(Number(body.bandwidthGb) || 200)),
+        allocatedVcpu: parseOptionalPositiveInt(body.allocatedVcpu, 1),
+        allocatedRamMb: parseOptionalPositiveInt(body.allocatedRamMb, 512),
+        allocatedDiskGb: parseOptionalPositiveInt(body.allocatedDiskGb, 10),
+        allocatedBandwidthGb: parseOptionalPositiveInt(body.allocatedBandwidthGb, 10),
+        allocationNote: body.allocationNote ? sanitizePlainText(body.allocationNote, 300) : null,
         monthlyPriceCents: Math.max(100, Math.round(Number(body.monthlyPriceCents) || 800)),
         windowsMonthlyPriceCents:
           body.windowsMonthlyPriceCents != null && Number(body.windowsMonthlyPriceCents) > 0
@@ -1814,7 +1866,7 @@ export class VpsService {
       requestId: reqMeta?.requestId,
     });
 
-    return { ...this.serializePlan(created), id: created.id, vultrPlanId: created.vultrPlanId, estimatedCostCents: created.estimatedCostCents, estimatedWindowsCostCents: created.estimatedWindowsCostCents, isActive: created.isActive, isPublic: created.isPublic, sortOrder: created.sortOrder, liveInstanceCount: 0 };
+    return this.serializeAdminPlan(created, 0);
   }
 
   async updateAdminPlan(
@@ -1827,6 +1879,11 @@ export class VpsService {
     if (!plan) {
       throw new AppError('NOT_FOUND', 'VPS plan not found.', HttpStatus.NOT_FOUND);
     }
+    const parseOptionalPositiveInt = (val: unknown, min: number): number | null => {
+      if (val === null || val === '') return null;
+      const n = Math.round(Number(val));
+      return Number.isFinite(n) && n >= min ? n : null;
+    };
     const updated = await this.prisma.vpsPlan.update({
       where: { code },
       data: {
@@ -1836,7 +1893,14 @@ export class VpsService {
         ...(body.vcpu !== undefined ? { vcpu: Math.max(1, Math.round(Number(body.vcpu))) } : {}),
         ...(body.ramMb !== undefined ? { ramMb: Math.max(512, Math.round(Number(body.ramMb))) } : {}),
         ...(body.diskGb !== undefined ? { diskGb: Math.max(10, Math.round(Number(body.diskGb))) } : {}),
-        ...(body.bandwidthGb !== undefined ? { bandwidthGb: Math.max(100, Math.round(Number(body.bandwidthGb))) } : {}),
+        ...(body.bandwidthGb !== undefined ? { bandwidthGb: Math.max(10, Math.round(Number(body.bandwidthGb))) } : {}),
+        ...(body.allocatedVcpu !== undefined ? { allocatedVcpu: parseOptionalPositiveInt(body.allocatedVcpu, 1) } : {}),
+        ...(body.allocatedRamMb !== undefined ? { allocatedRamMb: parseOptionalPositiveInt(body.allocatedRamMb, 512) } : {}),
+        ...(body.allocatedDiskGb !== undefined ? { allocatedDiskGb: parseOptionalPositiveInt(body.allocatedDiskGb, 10) } : {}),
+        ...(body.allocatedBandwidthGb !== undefined ? { allocatedBandwidthGb: parseOptionalPositiveInt(body.allocatedBandwidthGb, 10) } : {}),
+        ...(body.allocationNote !== undefined
+          ? { allocationNote: body.allocationNote ? sanitizePlainText(body.allocationNote, 300) : null }
+          : {}),
         ...(body.monthlyPriceCents !== undefined ? { monthlyPriceCents: Math.max(100, Math.round(Number(body.monthlyPriceCents))) } : {}),
         ...(body.windowsMonthlyPriceCents !== undefined
           ? {
@@ -1878,17 +1942,7 @@ export class VpsService {
       requestId: reqMeta?.requestId,
     });
 
-    return {
-      ...this.serializePlan(updated),
-      id: updated.id,
-      vultrPlanId: updated.vultrPlanId,
-      estimatedCostCents: updated.estimatedCostCents,
-      estimatedWindowsCostCents: updated.estimatedWindowsCostCents,
-      isActive: updated.isActive,
-      isPublic: updated.isPublic,
-      sortOrder: updated.sortOrder,
-      liveInstanceCount,
-    };
+    return this.serializeAdminPlan(updated, liveInstanceCount);
   }
 
   async deleteAdminPlan(actorId: string, code: string, reqMeta?: { ip?: string; requestId?: string }) {

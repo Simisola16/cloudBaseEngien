@@ -54,6 +54,36 @@ const REGION_TO_CONTABO: Record<string, string> = {
   syd: 'AUS',
 };
 
+export interface ContaboVpsPackagePreset {
+  productId: string;
+  label: string;
+  vcpu: number;
+  ramMb: number;
+  diskGb: number;
+  bandwidthGb: number;
+}
+
+export const CONTABO_VPS_PACKAGES: ContaboVpsPackagePreset[] = [
+  { productId: 'V153', label: 'Cloud VPS 4', vcpu: 4, ramMb: 8192, diskGb: 100, bandwidthGb: 200 },
+  { productId: 'V154', label: 'Cloud VPS 6', vcpu: 6, ramMb: 12288, diskGb: 200, bandwidthGb: 300 },
+  { productId: 'V155', label: 'Cloud VPS 8', vcpu: 8, ramMb: 24576, diskGb: 300, bandwidthGb: 500 },
+  { productId: 'V156', label: 'Cloud VPS 12', vcpu: 12, ramMb: 49152, diskGb: 400, bandwidthGb: 750 },
+  { productId: 'V157', label: 'Cloud VPS 16', vcpu: 16, ramMb: 65536, diskGb: 500, bandwidthGb: 900 },
+  { productId: 'V158', label: 'Cloud VPS 18', vcpu: 18, ramMb: 98304, diskGb: 600, bandwidthGb: 1000 },
+];
+
+const CONTABO_EXACT_IMAGE_NAMES: Record<string, string[]> = {
+  'ubuntu-24.04': ['ubuntu-24.04'],
+  'ubuntu-22.04': ['ubuntu-22.04'],
+  'debian-12': ['debian-12'],
+  'rocky-9': ['rockylinux-9', 'rocky-9'],
+  'alma-9': ['almalinux-9', 'alma-9'],
+  'windows-2022': ['windows-server-2022-se'],
+  'windows-2025': ['windows-server-2025-se'],
+};
+
+const PAID_ADDON_IMAGE_RE = /(cpanel|plesk|cuda|docker|webmin|cloudpanel|ispconfig)/i;
+
 const VULTR_TO_CONTABO_PRODUCT: Record<string, string> = {
   'vc2-1c-1gb': 'V153',
   'vc2-1c-2gb': 'V153',
@@ -366,20 +396,43 @@ export class ContaboClient {
     return items;
   }
 
-  /** Resolves a curated OS code (e.g. `ubuntu-24.04` or `windows-2022`) to Contabo's live image UUID. */
+  /** Resolves a curated OS code (e.g. `ubuntu-24.04` or `windows-2022`) to Contabo's clean base OS image UUID (never paid cPanel/Plesk add-ons). */
   async resolveImageId(osCode: string): Promise<{ os: VultrCatalogOs; imageId: string }> {
     const os = CURATED_VPS_OPERATING_SYSTEMS.find((o) => o.code === osCode);
     if (!os) {
       throw new ContaboApiError('INVALID_OS', `Unsupported operating system "${osCode}".`, 400, false);
     }
     const images = await this.listStandardImages();
+
+    // 1. Exact Contabo standard base-image slug match (e.g. "ubuntu-24.04", "windows-server-2025-se")
+    const exactSlugs = CONTABO_EXACT_IMAGE_NAMES[osCode] ?? [];
+    for (const slug of exactSlugs) {
+      const exactHit = images.find((img) => img.name.trim().toLowerCase() === slug);
+      if (exactHit?.imageId) {
+        return { os, imageId: exactHit.imageId };
+      }
+    }
+
+    // 2. Clean non-panel pattern match (normalizing hyphens/underscores to spaces; excluding cPanel/Plesk/CUDA add-ons)
+    const cleanImages = images.filter((img) => !PAID_ADDON_IMAGE_RE.test(img.name));
+    const normalize = (img: ContaboRemoteImage) =>
+      `${img.name} ${img.version}`.replace(/[-_]+/g, ' ').replace(/\bse\b/gi, 'standard');
+
     for (const pattern of os.matchPatterns) {
-      const hit = images.find((img) => pattern.test(`${img.name} ${img.version}`));
+      const hit = cleanImages.find((img) => pattern.test(normalize(img)));
       if (hit?.imageId) {
         return { os, imageId: hit.imageId };
       }
     }
-    // Broader family fallback (e.g. Ubuntu or Windows Server standard)
+
+    // 3. Clean family fallback (never accidentally select a cPanel/Plesk add-on image)
+    const cleanFallback = cleanImages.find((img) =>
+      os.family === 'WINDOWS' ? /windows/i.test(img.osType || img.name) : /ubuntu/i.test(img.name),
+    );
+    if (cleanFallback?.imageId) {
+      return { os, imageId: cleanFallback.imageId };
+    }
+
     const fallback = images.find((img) =>
       os.family === 'WINDOWS' ? /windows/i.test(img.osType || img.name) : /ubuntu/i.test(img.name),
     );

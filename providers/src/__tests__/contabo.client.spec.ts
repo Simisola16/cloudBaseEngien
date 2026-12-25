@@ -149,4 +149,49 @@ describe('ContaboClient', () => {
     await client.cancelInstance('123456');
     expect(calls.some((c) => c.url.endsWith('/compute/instances/123456/cancel') && c.method === 'POST')).toBe(true);
   });
+
+  it('selects clean base OS images over cPanel/Plesk/CUDA add-on images when Contabo lists paid add-ons first', async () => {
+    const fetchFn = jest.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes('openid-connect/token')) {
+        return mockResponse(200, { access_token: 'ctb-token', expires_in: 300 });
+      }
+      if (url.includes('/compute/images')) {
+        return mockResponse(200, {
+          data: [
+            { imageId: 'paid-u24-cpanel', name: 'ubuntu-24.04-cpanel', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'paid-u24-plesk', name: 'ubuntu-24.04-plesk', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'paid-u24-cuda', name: 'ubuntu-24.04-cuda', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'paid-win25-plesk', name: 'windows-server-2025-se-plesk', osType: 'Windows', version: '', standardImage: true },
+            { imageId: 'paid-win22-plesk', name: 'windows-server-2022-se-plesk', osType: 'Windows', version: '', standardImage: true },
+            { imageId: 'paid-deb12-plesk', name: 'debian-12-plesk', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-u24', name: 'ubuntu-24.04', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-u22', name: 'ubuntu-22.04', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-deb12', name: 'debian-12', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-rocky9', name: 'rockylinux-9', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-alma9', name: 'almalinux-9', osType: 'Linux', version: '', standardImage: true },
+            { imageId: 'clean-win22', name: 'windows-server-2022-se', osType: 'Windows', version: '', standardImage: true },
+            { imageId: 'clean-win25', name: 'windows-server-2025-se', osType: 'Windows', version: '', standardImage: true },
+          ],
+        });
+      }
+      return mockResponse(200, { data: [] });
+    });
+
+    const client = new ContaboClient({
+      clientId: 'cid',
+      clientSecret: 'csec',
+      apiUser: 'ops@example.com',
+      apiPassword: 'apipassword',
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    expect((await client.resolveImageId('ubuntu-24.04')).imageId).toBe('clean-u24');
+    expect((await client.resolveImageId('ubuntu-22.04')).imageId).toBe('clean-u22');
+    expect((await client.resolveImageId('debian-12')).imageId).toBe('clean-deb12');
+    expect((await client.resolveImageId('rocky-9')).imageId).toBe('clean-rocky9');
+    expect((await client.resolveImageId('alma-9')).imageId).toBe('clean-alma9');
+    expect((await client.resolveImageId('windows-2022')).imageId).toBe('clean-win22');
+    expect((await client.resolveImageId('windows-2025')).imageId).toBe('clean-win25');
+  });
 });
