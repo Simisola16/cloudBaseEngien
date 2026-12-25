@@ -1,0 +1,152 @@
+import {
+  ContaboApiError,
+  ContaboClient,
+  mapPlanToContaboProductId,
+  mapRegionToContabo,
+} from '../adapters/contabo.client';
+
+function mockResponse(status: number, body?: unknown): Response {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    text: async () => (body !== undefined ? JSON.stringify(body) : ''),
+  } as unknown as Response;
+}
+
+describe('ContaboClient', () => {
+  it('reports unconfigured honestly when credentials are missing', async () => {
+    const client = new ContaboClient({});
+    expect(client.isConfigured).toBe(false);
+    await expect(client.testConnection()).rejects.toThrow(ContaboApiError);
+  });
+
+  it('maps regions and product IDs cleanly', () => {
+    expect(mapRegionToContabo('US-central')).toBe('US-central');
+    expect(mapRegionToContabo('ewr')).toBe('US-east');
+    expect(mapRegionToContabo('lhr')).toBe('UK');
+    expect(mapRegionToContabo('EU')).toBe('EU');
+
+    expect(mapPlanToContaboProductId('V154')).toBe('V154');
+    expect(mapPlanToContaboProductId('vc2-4c-8gb')).toBe('V153');
+    expect(mapPlanToContaboProductId('vc2-16c-64gb')).toBe('V157');
+  });
+
+  it('authenticates via OAuth2, resolves OS images, creates secret + instance, runs power actions, reinstalls, and cancels', async () => {
+    const calls: Array<{ url: string; method: string; body?: any }> = [];
+    const fetchFn = jest.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      const method = init?.method ?? 'GET';
+      const body =
+        init?.body && typeof init.body === 'string' && init.body.startsWith('{')
+          ? JSON.parse(init.body)
+          : init?.body;
+      calls.push({ url, method, body });
+
+      if (url.includes('openid-connect/token')) {
+        return mockResponse(200, { access_token: 'ctb-access-token', expires_in: 300 });
+      }
+      if (url.includes('/compute/instances?size=1')) {
+        return mockResponse(200, { data: [], _pagination: { totalElements: 2 } });
+      }
+      if (url.includes('/compute/images')) {
+        return mockResponse(200, {
+          data: [
+            { imageId: 'img-ubuntu-24', name: 'Ubuntu 24.04 LTS', osType: 'Linux', version: '24.04', standardImage: true },
+            { imageId: 'img-win-2022', name: 'Windows Server 2022 Standard', osType: 'Windows', version: '2022', standardImage: true },
+          ],
+        });
+      }
+      if (url.endsWith('/secrets') && method === 'POST') {
+        return mockResponse(201, { data: [{ secretId: 9001 }] });
+      }
+      if (url.endsWith('/compute/instances') && method === 'POST') {
+        return mockResponse(201, {
+          data: [
+            {
+              instanceId: 123456,
+              displayName: body.displayName,
+              productId: body.productId,
+              region: body.region,
+              imageId: body.imageId,
+              status: 'provisioning',
+              ipConfig: { v4: { ip: '198.51.100.77' } },
+              defaultUser: body.defaultUser,
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/compute/instances/123456') && method === 'GET') {
+        return mockResponse(200, {
+          data: [
+            {
+              instanceId: 123456,
+              displayName: 'prod-ctb',
+              productId: 'V154',
+              region: 'EU',
+              imageId: 'img-ubuntu-24',
+              status: 'running',
+              ipConfig: { v4: { ip: '198.51.100.77' } },
+              defaultUser: 'root',
+            },
+          ],
+        });
+      }
+      if (url.endsWith('/compute/instances/123456') && method === 'PUT') {
+        return mockResponse(200, {
+          data: [
+            {
+              instanceId: 123456,
+              status: 'installing',
+              ipConfig: { v4: { ip: '198.51.100.77' } },
+              defaultUser: 'root',
+            },
+          ],
+        });
+      }
+      return mockResponse(200, { data: [] });
+    });
+
+    const client = new ContaboClient({
+      clientId: 'cid',
+      clientSecret: 'csec',
+      apiUser: 'ops@example.com',
+      apiPassword: 'apipassword',
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    expect(client.isConfigured).toBe(true);
+    const conn = await client.testConnection();
+    expect(conn.totalInstances).toBe(2);
+
+    const img = await client.resolveImageId('windows-2022');
+    expect(img.imageId).toBe('img-win-2022');
+
+    const created = await client.createInstance({
+      region: 'EU',
+      productId: 'V154',
+      imageId: 'img-ubuntu-24',
+      displayName: 'prod-ctb',
+      osFamily: 'LINUX',
+    });
+    expect(created.instanceId).toBe('123456');
+    expect(created.mainIp).toBe('198.51.100.77');
+    expect(created.generatedPassword && created.generatedPassword.length >= 16).toBe(true);
+
+    const polled = await client.getInstance('123456');
+    expect(polled.status).toBe('running');
+
+    await client.stopInstance('123456');
+    await client.startInstance('123456');
+    await client.restartInstance('123456');
+
+    const reinstalled = await client.reinstallInstance({
+      instanceId: '123456',
+      imageId: 'img-ubuntu-24',
+      osFamily: 'LINUX',
+    });
+    expect(reinstalled.generatedPassword).toBeTruthy();
+
+    await client.cancelInstance('123456');
+    expect(calls.some((c) => c.url.endsWith('/compute/instances/123456/cancel') && c.method === 'POST')).toBe(true);
+  });
+});

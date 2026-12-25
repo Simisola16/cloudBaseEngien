@@ -2,9 +2,13 @@ import { randomBytes } from 'crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { billingIntervalDurationMs, dunningAction, ledgerKey } from '@cloudbase/billing';
 import {
+  CONTABO_VPS_REGIONS,
+  ContaboApiError,
   CURATED_VPS_OPERATING_SYSTEMS,
   CURATED_VPS_REGIONS,
   VultrApiError,
+  mapPlanToContaboProductId,
+  mapRegionToContabo,
 } from '@cloudbase/providers';
 import { sanitizePlainText } from '@cloudbase/security';
 import { PrismaService } from '../common/prisma.service';
@@ -179,6 +183,63 @@ export class VpsService {
     );
   }
 
+  /** Returns active upstream VPS provider: Contabo preferred when configured, else Vultr. */
+  private get activeProvider(): 'contabo' | 'vultr' | null {
+    if (this.appConfig.contabo.isConfigured) return 'contabo';
+    if (this.appConfig.vultr.isConfigured) return 'vultr';
+    return null;
+  }
+
+  private get isUpstreamConfigured(): boolean {
+    return this.activeProvider !== null;
+  }
+
+  private parseUpstreamRef(rawId: string | null | undefined): { provider: 'contabo' | 'vultr'; id: string } | null {
+    if (!rawId) return null;
+    if (rawId.startsWith('ctb:')) return { provider: 'contabo', id: rawId.slice(4) };
+    return { provider: 'vultr', id: rawId };
+  }
+
+  private async stopUpstream(rawId: string | null | undefined) {
+    const ref = this.parseUpstreamRef(rawId);
+    if (!ref) return;
+    if (ref.provider === 'contabo') {
+      if (this.appConfig.contabo.isConfigured) await this.appConfig.contabo.stopInstance(ref.id);
+    } else if (this.appConfig.vultr.isConfigured) {
+      await this.appConfig.vultr.haltInstance(ref.id);
+    }
+  }
+
+  private async startUpstream(rawId: string | null | undefined) {
+    const ref = this.parseUpstreamRef(rawId);
+    if (!ref) return;
+    if (ref.provider === 'contabo') {
+      if (this.appConfig.contabo.isConfigured) await this.appConfig.contabo.startInstance(ref.id);
+    } else if (this.appConfig.vultr.isConfigured) {
+      await this.appConfig.vultr.startInstance(ref.id);
+    }
+  }
+
+  private async rebootUpstream(rawId: string | null | undefined) {
+    const ref = this.parseUpstreamRef(rawId);
+    if (!ref) return;
+    if (ref.provider === 'contabo') {
+      if (this.appConfig.contabo.isConfigured) await this.appConfig.contabo.restartInstance(ref.id);
+    } else if (this.appConfig.vultr.isConfigured) {
+      await this.appConfig.vultr.rebootInstance(ref.id);
+    }
+  }
+
+  private async terminateUpstream(rawId: string | null | undefined) {
+    const ref = this.parseUpstreamRef(rawId);
+    if (!ref) return;
+    if (ref.provider === 'contabo') {
+      if (this.appConfig.contabo.isConfigured) await this.appConfig.contabo.cancelInstance(ref.id);
+    } else if (this.appConfig.vultr.isConfigured) {
+      await this.appConfig.vultr.deleteInstance(ref.id);
+    }
+  }
+
   // ───────────────────────── Public Catalog ─────────────────────────
 
   async getPublicCatalog() {
@@ -186,8 +247,9 @@ export class VpsService {
       where: { isActive: true, isPublic: true },
       orderBy: [{ sortOrder: 'asc' }, { monthlyPriceCents: 'asc' }],
     });
+    const regions = this.activeProvider === 'vultr' ? CURATED_VPS_REGIONS : CONTABO_VPS_REGIONS;
     return {
-      configured: this.appConfig.vultr.isConfigured,
+      configured: this.isUpstreamConfigured,
       plans: plans.map((p) => this.serializePlan(p)),
       operatingSystems: CURATED_VPS_OPERATING_SYSTEMS.map((o) => ({
         code: o.code,
@@ -195,7 +257,7 @@ export class VpsService {
         family: o.family,
         description: o.description,
       })),
-      regions: CURATED_VPS_REGIONS,
+      regions,
     };
   }
 
@@ -244,7 +306,7 @@ export class VpsService {
     ipAddress?: string;
     requestId?: string;
   }) {
-    if (!this.appConfig.vultr.isConfigured) {
+    if (!this.isUpstreamConfigured) {
       throw new AppError(
         'SERVICE_UNAVAILABLE',
         'Cloud VPS deployment is not configured on this platform yet. Please contact support.',
@@ -263,12 +325,13 @@ export class VpsService {
     if (osDef.family === 'WINDOWS' && (plan.windowsMonthlyPriceCents == null || plan.windowsMonthlyPriceCents <= 0)) {
       throw new AppError(
         'VALIDATION_FAILED',
-        `Windows Server requires at least 2 vCPU / 4 GB RAM and is not offered on "${plan.name}".`,
+        `Windows Server is not offered on "${plan.name}".`,
         HttpStatus.BAD_REQUEST,
       );
     }
 
-    const regionDef = CURATED_VPS_REGIONS.find((r) => r.code === params.region);
+    const allRegions = [...CONTABO_VPS_REGIONS, ...CURATED_VPS_REGIONS];
+    const regionDef = allRegions.find((r) => r.code.toLowerCase() === String(params.region ?? '').trim().toLowerCase());
     if (!regionDef) {
       throw new AppError('VALIDATION_FAILED', `Unsupported region "${params.region}".`, HttpStatus.BAD_REQUEST);
     }
@@ -367,7 +430,7 @@ export class VpsService {
     if (vps.status !== 'PENDING_PAYMENT') {
       throw new AppError('CONFLICT', 'This virtual server order has already been paid.', HttpStatus.CONFLICT);
     }
-    if (!this.appConfig.vultr.isConfigured) {
+    if (!this.isUpstreamConfigured) {
       throw new AppError(
         'SERVICE_UNAVAILABLE',
         'Cloud VPS infrastructure is not configured yet.',
@@ -537,7 +600,7 @@ export class VpsService {
     if (vps.status !== 'PENDING_PAYMENT') {
       throw new AppError('CONFLICT', 'This virtual server order has already been paid.', HttpStatus.CONFLICT);
     }
-    if (!this.appConfig.vultr.isConfigured) {
+    if (!this.isUpstreamConfigured) {
       throw new AppError(
         'SERVICE_UNAVAILABLE',
         'Cloud VPS infrastructure is not configured yet.',
@@ -688,34 +751,63 @@ export class VpsService {
     }
 
     try {
-      const { vultrOsId } = await this.appConfig.vultr.resolveOsId(vps.osCode);
-      const remote = await this.appConfig.vultr.createInstance({
-        region: vps.regionCode,
-        plan: vps.plan.vultrPlanId,
-        osId: vultrOsId,
-        label: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
-        hostname: vps.hostname,
-      });
+      let upstreamId: string;
+      let resolvedVultrOsId: number | null = vps.vultrOsId;
+      let resolvedIp: string | null = vps.mainIp;
+      let encryptedPassword: string | null = vps.encryptedPassword;
+      let resolvedUsername = vps.adminUsername || (vps.osFamily === 'WINDOWS' ? 'Administrator' : 'root');
+      let isReady = false;
 
-      const encryptedPassword = remote.defaultPassword
-        ? this.appConfig.cipher.encryptJson({ password: remote.defaultPassword })
-        : vps.encryptedPassword;
+      if (this.activeProvider === 'contabo') {
+        const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
+        const productId = mapPlanToContaboProductId(vps.plan.vultrPlanId, vps.plan.vcpu);
+        const remote = await this.appConfig.contabo.createInstance({
+          region: mapRegionToContabo(vps.regionCode),
+          productId,
+          imageId,
+          displayName: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
+          osFamily: vps.osFamily,
+        });
+        upstreamId = `ctb:${remote.instanceId}`;
+        resolvedIp = remote.mainIp ?? vps.mainIp;
+        resolvedUsername = remote.defaultUser || (vps.osFamily === 'WINDOWS' ? 'Administrator' : 'root');
+        if (remote.generatedPassword) {
+          encryptedPassword = this.appConfig.cipher.encryptJson({ password: remote.generatedPassword });
+        }
+        isReady = remote.status === 'running' && Boolean(remote.mainIp);
+      } else {
+        const { vultrOsId } = await this.appConfig.vultr.resolveOsId(vps.osCode);
+        const remote = await this.appConfig.vultr.createInstance({
+          region: vps.regionCode,
+          plan: vps.plan.vultrPlanId,
+          osId: vultrOsId,
+          label: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
+          hostname: vps.hostname,
+        });
+        upstreamId = remote.id;
+        resolvedVultrOsId = vultrOsId;
+        resolvedIp = remote.mainIp ?? vps.mainIp;
+        if (remote.defaultPassword) {
+          encryptedPassword = this.appConfig.cipher.encryptJson({ password: remote.defaultPassword });
+        }
+        isReady = remote.status === 'active' && remote.serverStatus === 'ok' && Boolean(remote.mainIp);
+      }
 
-      const isReady = remote.status === 'active' && remote.serverStatus === 'ok' && Boolean(remote.mainIp);
       const updated = await this.prisma.vpsInstance.update({
         where: { id: vps.id },
         data: {
-          vultrInstanceId: remote.id,
-          vultrOsId,
-          mainIp: remote.mainIp ?? vps.mainIp,
+          vultrInstanceId: upstreamId,
+          vultrOsId: resolvedVultrOsId,
+          mainIp: resolvedIp,
+          adminUsername: resolvedUsername,
           encryptedPassword,
           provisionAttempts: { increment: 1 },
           status: isReady ? 'ACTIVE' : 'PROVISIONING',
           statusMessage: isReady
             ? 'Server is active and ready for connections.'
             : vps.osFamily === 'WINDOWS'
-              ? 'Installing Windows Server and configuring RDP (typically 5–10 minutes)…'
-              : 'Deploying server and assigning dedicated IPv4 (typically 1–3 minutes)…',
+              ? 'Installing Windows Server and configuring RDP (typically 5–15 minutes)…'
+              : 'Deploying server and assigning dedicated IPv4 (typically 1–5 minutes)…',
         },
         include: { plan: true },
       });
@@ -848,19 +940,34 @@ export class VpsService {
   }
 
   private async syncTransitioningInstance(row: any) {
-    if (!row.vultrInstanceId || !this.appConfig.vultr.isConfigured) return row;
+    const ref = this.parseUpstreamRef(row.vultrInstanceId);
+    if (!ref) return row;
     try {
-      const remote = await this.appConfig.vultr.getInstance(row.vultrInstanceId);
       const wasProvisioning = row.status === 'PROVISIONING';
-      const ready = remote.status === 'active' && remote.serverStatus === 'ok' && Boolean(remote.mainIp);
-      const nextIp = remote.mainIp ?? row.mainIp;
-      const nextEncryptedPassword =
-        remote.defaultPassword && !row.encryptedPassword
-          ? this.appConfig.cipher.encryptJson({ password: remote.defaultPassword })
-          : row.encryptedPassword;
+      let ready = false;
+      let isStopped = false;
+      let nextIp: string | null = row.mainIp;
+      let nextEncryptedPassword: string | null = row.encryptedPassword;
+
+      if (ref.provider === 'contabo') {
+        if (!this.appConfig.contabo.isConfigured) return row;
+        const remote = await this.appConfig.contabo.getInstance(ref.id);
+        nextIp = remote.mainIp ?? row.mainIp;
+        ready = (remote.status === 'running' || remote.status === 'stopped') && Boolean(nextIp);
+        isStopped = remote.status === 'stopped';
+      } else {
+        if (!this.appConfig.vultr.isConfigured) return row;
+        const remote = await this.appConfig.vultr.getInstance(ref.id);
+        nextIp = remote.mainIp ?? row.mainIp;
+        if (remote.defaultPassword && !row.encryptedPassword) {
+          nextEncryptedPassword = this.appConfig.cipher.encryptJson({ password: remote.defaultPassword });
+        }
+        ready = remote.status === 'active' && remote.serverStatus === 'ok' && Boolean(nextIp);
+        isStopped = remote.powerStatus === 'stopped';
+      }
 
       if (ready) {
-        const nextStatus = remote.powerStatus === 'stopped' ? 'STOPPED' : 'ACTIVE';
+        const nextStatus = isStopped ? 'STOPPED' : 'ACTIVE';
         const updated = await this.prisma.vpsInstance.update({
           where: { id: row.id },
           data: {
@@ -889,7 +996,7 @@ export class VpsService {
       }
       return row;
     } catch (err) {
-      logger.warn({ vpsId: row.id, err: (err as Error).message }, 'Failed syncing Vultr instance state');
+      logger.warn({ vpsId: row.id, err: (err as Error).message }, 'Failed syncing VPS instance state');
       return row;
     }
   }
@@ -956,7 +1063,8 @@ export class VpsService {
     if (!vps) {
       throw new AppError('NOT_FOUND', 'Virtual server not found.', HttpStatus.NOT_FOUND);
     }
-    if (!vps.vultrInstanceId || ['PENDING_PAYMENT', 'SUSPENDED', 'CANCELED', 'FAILED'].includes(vps.status)) {
+    const ref = this.parseUpstreamRef(vps.vultrInstanceId);
+    if (!ref || ['PENDING_PAYMENT', 'SUSPENDED', 'CANCELED', 'FAILED'].includes(vps.status)) {
       throw new AppError(
         'CONFLICT',
         `Cannot ${params.action} a server while its status is ${vps.status}.`,
@@ -969,21 +1077,33 @@ export class VpsService {
     let encryptedPassword = vps.encryptedPassword;
 
     if (params.action === 'start') {
-      await this.appConfig.vultr.startInstance(vps.vultrInstanceId);
+      await this.startUpstream(vps.vultrInstanceId);
       nextStatus = 'ACTIVE';
       statusMessage = 'Server started.';
     } else if (params.action === 'stop') {
-      await this.appConfig.vultr.haltInstance(vps.vultrInstanceId);
+      await this.stopUpstream(vps.vultrInstanceId);
       nextStatus = 'STOPPED';
       statusMessage = 'Server powered off. Billing continues until canceled.';
     } else if (params.action === 'reboot') {
-      await this.appConfig.vultr.rebootInstance(vps.vultrInstanceId);
+      await this.rebootUpstream(vps.vultrInstanceId);
       nextStatus = 'ACTIVE';
       statusMessage = 'Reboot signal sent to server.';
     } else if (params.action === 'reinstall') {
-      const reinstalled = await this.appConfig.vultr.reinstallInstance(vps.vultrInstanceId, vps.hostname);
-      if (reinstalled.defaultPassword) {
-        encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.defaultPassword });
+      if (ref.provider === 'contabo') {
+        const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
+        const reinstalled = await this.appConfig.contabo.reinstallInstance({
+          instanceId: ref.id,
+          imageId,
+          osFamily: vps.osFamily,
+        });
+        if (reinstalled.generatedPassword) {
+          encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.generatedPassword });
+        }
+      } else {
+        const reinstalled = await this.appConfig.vultr.reinstallInstance(ref.id, vps.hostname);
+        if (reinstalled.defaultPassword) {
+          encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.defaultPassword });
+        }
       }
       nextStatus = 'REINSTALLING';
       statusMessage = `Reinstalling ${vps.osName}. A fresh root/Administrator password has been generated.`;
@@ -1094,10 +1214,8 @@ export class VpsService {
       return this.serializeInstance(updated);
     }
 
-    // Immediate termination — destroy upstream Vultr server immediately to stop wholesale billing
-    if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-      await this.appConfig.vultr.deleteInstance(vps.vultrInstanceId);
-    }
+    // Immediate termination — cancel/destroy upstream server immediately to stop wholesale billing
+    await this.terminateUpstream(vps.vultrInstanceId);
     const updated = await this.prisma.vpsInstance.update({
       where: { id: vps.id },
       data: {
@@ -1150,9 +1268,7 @@ export class VpsService {
     });
     for (const vps of toCancel) {
       try {
-        if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-          await this.appConfig.vultr.deleteInstance(vps.vultrInstanceId);
-        }
+        await this.terminateUpstream(vps.vultrInstanceId);
         await this.prisma.vpsInstance.update({
           where: { id: vps.id },
           data: {
@@ -1192,9 +1308,7 @@ export class VpsService {
     });
     for (const vps of expiredSuspended) {
       try {
-        if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-          await this.appConfig.vultr.deleteInstance(vps.vultrInstanceId);
-        }
+        await this.terminateUpstream(vps.vultrInstanceId);
         await this.prisma.vpsInstance.update({
           where: { id: vps.id },
           data: {
@@ -1349,9 +1463,7 @@ export class VpsService {
         });
 
         if (action === 'SUSPEND') {
-          if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-            await this.appConfig.vultr.haltInstance(vps.vultrInstanceId).catch(() => {});
-          }
+          await this.stopUpstream(vps.vultrInstanceId).catch(() => {});
           await this.prisma.vpsInstance.update({
             where: { id: vps.id },
             data: {
@@ -1405,6 +1517,31 @@ export class VpsService {
 
   async testVultrConnection() {
     const checkedAt = new Date().toISOString();
+    if (this.appConfig.contabo.isConfigured) {
+      try {
+        const info = await this.appConfig.contabo.testConnection();
+        return {
+          configured: true,
+          status: 'HEALTHY' as const,
+          balanceCents: null,
+          pendingChargesCents: null,
+          accountName: `Contabo API (${info.accountName} · ${info.totalInstances} active node${info.totalInstances === 1 ? '' : 's'})`,
+          error: null,
+          checkedAt,
+        };
+      } catch (err) {
+        return {
+          configured: true,
+          status: 'ERROR' as const,
+          balanceCents: null,
+          pendingChargesCents: null,
+          accountName: 'Contabo API',
+          error: err instanceof ContaboApiError ? err.message : (err as Error).message,
+          checkedAt,
+        };
+      }
+    }
+
     if (!this.appConfig.vultr.isConfigured) {
       return {
         configured: false,
@@ -1412,7 +1549,7 @@ export class VpsService {
         balanceCents: null,
         pendingChargesCents: null,
         accountName: null,
-        error: 'VULTR_API_KEY is not set in the backend environment.',
+        error: 'Set CONTABO_CLIENT_ID, CONTABO_CLIENT_SECRET, CONTABO_API_USER, and CONTABO_API_PASSWORD (or VULTR_API_KEY) in Render Environment.',
         checkedAt,
       };
     }
@@ -1423,7 +1560,7 @@ export class VpsService {
         status: 'HEALTHY' as const,
         balanceCents: account.balanceCents,
         pendingChargesCents: account.pendingChargesCents,
-        accountName: account.accountName || account.email || 'Connected Account',
+        accountName: `Vultr (${account.accountName || account.email || 'Connected'})`,
         error: null,
         checkedAt,
       };
@@ -1433,7 +1570,7 @@ export class VpsService {
         status: 'ERROR' as const,
         balanceCents: null,
         pendingChargesCents: null,
-        accountName: null,
+        accountName: 'Vultr API',
         error: err instanceof VultrApiError ? err.message : (err as Error).message,
         checkedAt,
       };
@@ -1515,9 +1652,7 @@ export class VpsService {
       }
       await this.provisionOnVultr(vps.id);
     } else if (params.action === 'terminate') {
-      if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-        await this.appConfig.vultr.deleteInstance(vps.vultrInstanceId);
-      }
+      await this.terminateUpstream(vps.vultrInstanceId);
       await this.prisma.vpsInstance.update({
         where: { id: vps.id },
         data: {
@@ -1530,9 +1665,7 @@ export class VpsService {
         },
       });
     } else if (params.action === 'suspend') {
-      if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-        await this.appConfig.vultr.haltInstance(vps.vultrInstanceId).catch(() => {});
-      }
+      await this.stopUpstream(vps.vultrInstanceId).catch(() => {});
       await this.prisma.vpsInstance.update({
         where: { id: vps.id },
         data: {
@@ -1542,9 +1675,7 @@ export class VpsService {
         },
       });
     } else if (params.action === 'resume') {
-      if (vps.vultrInstanceId && this.appConfig.vultr.isConfigured) {
-        await this.appConfig.vultr.startInstance(vps.vultrInstanceId);
-      }
+      await this.startUpstream(vps.vultrInstanceId);
       await this.prisma.vpsInstance.update({
         where: { id: vps.id },
         data: {
@@ -1561,13 +1692,13 @@ export class VpsService {
         throw new AppError('CONFLICT', 'No upstream server instance is attached yet.', HttpStatus.CONFLICT);
       }
       if (params.action === 'start') {
-        await this.appConfig.vultr.startInstance(vps.vultrInstanceId);
+        await this.startUpstream(vps.vultrInstanceId);
         await this.prisma.vpsInstance.update({ where: { id: vps.id }, data: { status: 'ACTIVE', statusMessage: 'Started by administrator.' } });
       } else if (params.action === 'stop') {
-        await this.appConfig.vultr.haltInstance(vps.vultrInstanceId);
+        await this.stopUpstream(vps.vultrInstanceId);
         await this.prisma.vpsInstance.update({ where: { id: vps.id }, data: { status: 'STOPPED', statusMessage: 'Powered off by administrator.' } });
       } else {
-        await this.appConfig.vultr.rebootInstance(vps.vultrInstanceId);
+        await this.rebootUpstream(vps.vultrInstanceId);
         await this.prisma.vpsInstance.update({ where: { id: vps.id }, data: { statusMessage: 'Reboot initiated by administrator.' } });
       }
     } else {

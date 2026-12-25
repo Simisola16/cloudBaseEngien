@@ -7,3 +7,4 @@ export * from './adapters/supabase.adapter';
 export * from './adapters/aws-rds.adapter';
 export * from './adapters/cloudflare-r2.adapter';
 export * from './adapters/vultr.client';
+export * from './adapters/contabo.client';

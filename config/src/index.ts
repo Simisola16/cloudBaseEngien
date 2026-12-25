@@ -54,6 +54,10 @@ const envSchema = z.object({
   DATABASEMART_VPS_PUBLIC_HOST: optionalString,
 
   VULTR_API_KEY: optionalString,
+  CONTABO_CLIENT_ID: optionalString,
+  CONTABO_CLIENT_SECRET: optionalString,
+  CONTABO_API_USER: optionalString,
+  CONTABO_API_PASSWORD: optionalString,
 
   MONGODB_ATLAS_CLIENT_ID: optionalString,
   MONGODB_ATLAS_CLIENT_SECRET: optionalString,
@@ -119,6 +123,7 @@ export interface CloudbaseConfig {
     publicHost?: string;
   };
   vultr: { apiKey?: string };
+  contabo: { clientId?: string; clientSecret?: string; apiUser?: string; apiPassword?: string };
   atlas: { clientId?: string; clientSecret?: string };
   supabase: { accessToken?: string; organizationSlug?: string };
   aws: { accessKeyId?: string; secretAccessKey?: string; region?: string };
@@ -146,6 +151,7 @@ export interface CloudbaseConfig {
     isAwsRdsConfigured: boolean;
     isR2Configured: boolean;
     isVultrConfigured: boolean;
+    isContaboConfigured: boolean;
     isRedisConfigured: boolean;
     isEmailConfigured: boolean;
     isTelemetryConfigured: boolean;
@@ -247,6 +253,12 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       publicHost: e.DATABASEMART_VPS_PUBLIC_HOST,
     },
     vultr: { apiKey: e.VULTR_API_KEY },
+    contabo: {
+      clientId: e.CONTABO_CLIENT_ID,
+      clientSecret: e.CONTABO_CLIENT_SECRET,
+      apiUser: e.CONTABO_API_USER,
+      apiPassword: e.CONTABO_API_PASSWORD,
+    },
     atlas: { clientId: e.MONGODB_ATLAS_CLIENT_ID, clientSecret: e.MONGODB_ATLAS_CLIENT_SECRET },
     supabase: { accessToken: e.SUPABASE_ACCESS_TOKEN, organizationSlug: e.SUPABASE_ORGANIZATION_SLUG },
     aws: { accessKeyId: e.AWS_ACCESS_KEY_ID, secretAccessKey: e.AWS_SECRET_ACCESS_KEY, region: e.AWS_REGION },
@@ -288,6 +300,7 @@ export function loadConfig(source: Record<string, string | undefined> = process.
       isAwsRdsConfigured: Boolean(e.AWS_REGION && ((e.AWS_ACCESS_KEY_ID && e.AWS_SECRET_ACCESS_KEY) || false)),
       isR2Configured: Boolean(e.CLOUDFLARE_ACCOUNT_ID && e.CLOUDFLARE_ACCESS_KEY_ID && e.CLOUDFLARE_SECRET_ACCESS_KEY),
       isVultrConfigured: Boolean(e.VULTR_API_KEY),
+      isContaboConfigured: Boolean(e.CONTABO_CLIENT_ID && e.CONTABO_CLIENT_SECRET && e.CONTABO_API_USER && e.CONTABO_API_PASSWORD),
       isRedisConfigured: Boolean(e.REDIS_URL),
       isEmailConfigured: Boolean(e.EMAIL_PROVIDER_API_KEY || (e.SMTP_HOST && e.SMTP_USER && e.SMTP_PASS)),
       isTelemetryConfigured: Boolean(e.OTEL_EXPORTER_OTLP_ENDPOINT),

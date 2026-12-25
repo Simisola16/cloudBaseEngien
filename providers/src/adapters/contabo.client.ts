@@ -1,0 +1,513 @@
+import { randomBytes, randomUUID } from 'crypto';
+import { CURATED_VPS_OPERATING_SYSTEMS, type VultrCatalogOs, type VultrCatalogRegion } from './vultr.client';
+
+/**
+ * Production Contabo REST API v1 Client (OAuth2 password grant + /v1/compute/instances + /v1/secrets).
+ * Supports automated Linux & Windows Cloud VPS provisioning, live OS image resolution,
+ * power actions (start / stop / restart), OS reinstall with fresh encrypted password, and contract cancellation.
+ * Never logs or exposes OAuth2 secrets or passwords in error messages.
+ */
+
+export class ContaboApiError extends Error {
+  constructor(
+    public readonly code: string,
+    message: string,
+    public readonly statusCode?: number,
+    public readonly retryable = false,
+  ) {
+    super(message);
+    this.name = 'ContaboApiError';
+  }
+}
+
+export const CONTABO_VPS_REGIONS: VultrCatalogRegion[] = [
+  { code: 'EU', name: 'European Union (Germany)', country: 'DE', continent: 'Europe' },
+  { code: 'UK', name: 'United Kingdom (London)', country: 'GB', continent: 'Europe' },
+  { code: 'US-central', name: 'United States (Central)', country: 'US', continent: 'North America' },
+  { code: 'US-east', name: 'United States (East)', country: 'US', continent: 'North America' },
+  { code: 'US-west', name: 'United States (West)', country: 'US', continent: 'North America' },
+  { code: 'SIN', name: 'Singapore', country: 'SG', continent: 'Asia-Pacific' },
+  { code: 'JPN', name: 'Tokyo, Japan', country: 'JP', continent: 'Asia-Pacific' },
+  { code: 'AUS', name: 'Sydney, Australia', country: 'AU', continent: 'Asia-Pacific' },
+];
+
+const REGION_TO_CONTABO: Record<string, string> = {
+  eu: 'EU',
+  fra: 'EU',
+  ams: 'EU',
+  uk: 'UK',
+  lhr: 'UK',
+  'us-central': 'US-central',
+  dfw: 'US-central',
+  ord: 'US-central',
+  'us-east': 'US-east',
+  ewr: 'US-east',
+  mia: 'US-east',
+  'us-west': 'US-west',
+  lax: 'US-west',
+  sea: 'US-west',
+  sin: 'SIN',
+  sgp: 'SIN',
+  jpn: 'JPN',
+  nrt: 'JPN',
+  aus: 'AUS',
+  syd: 'AUS',
+};
+
+const VULTR_TO_CONTABO_PRODUCT: Record<string, string> = {
+  'vc2-1c-1gb': 'V153',
+  'vc2-1c-2gb': 'V153',
+  'vc2-2c-4gb': 'V153',
+  'vc2-4c-8gb': 'V153',
+  'vc2-6c-16gb': 'V155',
+  'vc2-8c-32gb': 'V156',
+  'vc2-16c-64gb': 'V157',
+};
+
+export function mapRegionToContabo(regionCode: string): string {
+  const key = regionCode.trim().toLowerCase();
+  return REGION_TO_CONTABO[key] ?? 'EU';
+}
+
+export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): string {
+  const trimmed = planIdOrSlug.trim();
+  if (/^V\d+$/i.test(trimmed)) return trimmed.toUpperCase();
+  if (VULTR_TO_CONTABO_PRODUCT[trimmed.toLowerCase()]) {
+    return VULTR_TO_CONTABO_PRODUCT[trimmed.toLowerCase()];
+  }
+  if (vcpu != null) {
+    if (vcpu >= 16) return 'V157';
+    if (vcpu >= 12) return 'V156';
+    if (vcpu >= 8) return 'V155';
+    if (vcpu >= 6) return 'V154';
+  }
+  return 'V153';
+}
+
+export function generateStrongVpsPassword(): string {
+  const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const lower = 'abcdefghijkmnopqrstuvwxyz';
+  const digits = '23456789';
+  const symbols = '!@#%^&*-_+=';
+  const all = upper + lower + digits + symbols;
+  const bytes = randomBytes(20);
+  const chars: string[] = [
+    upper[bytes[0] % upper.length],
+    lower[bytes[1] % lower.length],
+    digits[bytes[2] % digits.length],
+    symbols[bytes[3] % symbols.length],
+  ];
+  for (let i = 4; i < 18; i++) {
+    chars.push(all[bytes[i] % all.length]);
+  }
+  // Fisher-Yates shuffle using remaining entropy
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = bytes[i % bytes.length] % (i + 1);
+    const tmp = chars[i];
+    chars[i] = chars[j];
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}
+
+export interface ContaboRemoteImage {
+  imageId: string;
+  name: string;
+  osType: string;
+  version: string;
+  standardImage: boolean;
+}
+
+export interface ContaboRemoteInstance {
+  instanceId: string;
+  displayName: string;
+  productId: string;
+  region: string;
+  imageId: string;
+  status: string; // 'running' | 'stopped' | 'provisioning' | 'installing' | 'error' | 'unknown'
+  mainIp: string | null;
+  defaultUser: string;
+  generatedPassword?: string | null;
+}
+
+export interface ContaboClientOptions {
+  clientId?: string;
+  clientSecret?: string;
+  apiUser?: string;
+  apiPassword?: string;
+  authUrl?: string;
+  baseUrl?: string;
+  fetchFn?: typeof fetch;
+  timeoutMs?: number;
+}
+
+export class ContaboClient {
+  private readonly clientId?: string;
+  private readonly clientSecret?: string;
+  private readonly apiUser?: string;
+  private readonly apiPassword?: string;
+  private readonly authUrl: string;
+  private readonly baseUrl: string;
+  private readonly fetchFn: typeof fetch;
+  private readonly timeoutMs: number;
+
+  private cachedToken: { token: string; expiresAt: number } | null = null;
+  private cachedImages: { fetchedAt: number; items: ContaboRemoteImage[] } | null = null;
+
+  constructor(options: ContaboClientOptions = {}) {
+    this.clientId = options.clientId?.trim() || undefined;
+    this.clientSecret = options.clientSecret?.trim() || undefined;
+    this.apiUser = options.apiUser?.trim() || undefined;
+    this.apiPassword = options.apiPassword?.trim() || undefined;
+    this.authUrl =
+      options.authUrl ?? 'https://auth.contabo.com/auth/realms/contabo/protocol/openid-connect/token';
+    this.baseUrl = (options.baseUrl ?? 'https://api.contabo.com/v1').replace(/\/$/, '');
+    this.fetchFn = options.fetchFn ?? fetch;
+    this.timeoutMs = options.timeoutMs ?? 25_000;
+  }
+
+  get isConfigured(): boolean {
+    return Boolean(this.clientId && this.clientSecret && this.apiUser && this.apiPassword);
+  }
+
+  private assertConfigured(): { clientId: string; clientSecret: string; apiUser: string; apiPassword: string } {
+    if (!this.clientId || !this.clientSecret || !this.apiUser || !this.apiPassword) {
+      throw new ContaboApiError(
+        'CONTABO_UNCONFIGURED',
+        'Contabo API credentials (CONTABO_CLIENT_ID, CONTABO_CLIENT_SECRET, CONTABO_API_USER, CONTABO_API_PASSWORD) are not configured yet.',
+        503,
+        false,
+      );
+    }
+    return {
+      clientId: this.clientId,
+      clientSecret: this.clientSecret,
+      apiUser: this.apiUser,
+      apiPassword: this.apiPassword,
+    };
+  }
+
+  private async getAccessToken(forceRefresh = false): Promise<string> {
+    const now = Date.now();
+    if (!forceRefresh && this.cachedToken && this.cachedToken.expiresAt > now + 30_000) {
+      return this.cachedToken.token;
+    }
+    const creds = this.assertConfigured();
+    const form = new URLSearchParams({
+      client_id: creds.clientId,
+      client_secret: creds.clientSecret,
+      username: creds.apiUser,
+      password: creds.apiPassword,
+      grant_type: 'password',
+    });
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+    try {
+      const res = await this.fetchFn(this.authUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+        body: form.toString(),
+        signal: controller.signal,
+      });
+      const text = await res.text();
+      let json: Record<string, any> = {};
+      if (text) {
+        try {
+          json = JSON.parse(text) as Record<string, any>;
+        } catch {
+          json = { error_description: text.slice(0, 200) };
+        }
+      }
+      if (!res.ok || !json.access_token) {
+        const msg =
+          (typeof json.error_description === 'string' && json.error_description) ||
+          (typeof json.error === 'string' && json.error) ||
+          `Contabo OAuth2 authentication failed (HTTP ${res.status})`;
+        throw new ContaboApiError('CONTABO_AUTH_FAILED', msg, res.status, false);
+      }
+      const expiresIn = Math.max(60, Number(json.expires_in ?? 300));
+      this.cachedToken = {
+        token: String(json.access_token),
+        expiresAt: now + expiresIn * 1000,
+      };
+      return this.cachedToken.token;
+    } catch (err) {
+      if (err instanceof ContaboApiError) throw err;
+      throw new ContaboApiError(
+        'CONTABO_AUTH_NETWORK_ERROR',
+        (err as Error).message || 'Could not reach Contabo authentication server.',
+        502,
+        true,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async request<T>(
+    path: string,
+    init: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown } = {},
+    retriedAuth = false,
+  ): Promise<T> {
+    const token = await this.getAccessToken(retriedAuth);
+    const url = `${this.baseUrl}${path.startsWith('/') ? path : `/${path}`}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), this.timeoutMs);
+
+    try {
+      const res = await this.fetchFn(url, {
+        method: init.method ?? 'GET',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'x-request-id': randomUUID(),
+          Accept: 'application/json',
+          ...(init.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        body: init.body !== undefined ? JSON.stringify(init.body) : undefined,
+        signal: controller.signal,
+      });
+
+      if (res.status === 401 && !retriedAuth) {
+        this.cachedToken = null;
+        return this.request<T>(path, init, true);
+      }
+
+      if (res.status === 204) {
+        return undefined as unknown as T;
+      }
+
+      const rawText = await res.text();
+      let json: Record<string, any> = {};
+      if (rawText) {
+        try {
+          json = JSON.parse(rawText) as Record<string, any>;
+        } catch {
+          json = { message: rawText.slice(0, 300) };
+        }
+      }
+
+      if (!res.ok) {
+        const msg =
+          (typeof json.message === 'string' && json.message) ||
+          (typeof json.error === 'string' && json.error) ||
+          `Contabo API returned HTTP ${res.status}`;
+        const retryable = res.status === 429 || res.status >= 500;
+        const code =
+          res.status === 401 || res.status === 403
+            ? 'CONTABO_AUTH_FAILED'
+            : res.status === 404
+              ? 'CONTABO_NOT_FOUND'
+              : res.status === 429
+                ? 'CONTABO_RATE_LIMITED'
+                : 'CONTABO_API_ERROR';
+        throw new ContaboApiError(code, msg, res.status, retryable);
+      }
+
+      return json as T;
+    } catch (err) {
+      if (err instanceof ContaboApiError) throw err;
+      const isAbort = (err as Error)?.name === 'AbortError';
+      throw new ContaboApiError(
+        isAbort ? 'CONTABO_TIMEOUT' : 'CONTABO_NETWORK_ERROR',
+        isAbort ? 'Contabo API request timed out.' : (err as Error).message || 'Contabo API request failed.',
+        502,
+        true,
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private normalizeInstance(raw: Record<string, any>, generatedPassword?: string | null): ContaboRemoteInstance {
+    const v4 = raw.ipConfig?.v4?.ip;
+    const ip = typeof v4 === 'string' && v4 !== '0.0.0.0' && v4.trim() ? v4.trim() : null;
+    return {
+      instanceId: String(raw.instanceId ?? raw.id ?? ''),
+      displayName: String(raw.displayName ?? raw.name ?? ''),
+      productId: String(raw.productId ?? ''),
+      region: String(raw.region ?? ''),
+      imageId: String(raw.imageId ?? ''),
+      status: String(raw.status ?? 'provisioning').toLowerCase(),
+      mainIp: ip,
+      defaultUser: String(raw.defaultUser ?? 'root'),
+      ...(generatedPassword !== undefined ? { generatedPassword } : {}),
+    };
+  }
+
+  /** Verifies live OAuth2 + Compute API access and returns active account metadata. */
+  async testConnection(): Promise<{ accountName: string; totalInstances: number }> {
+    const res = await this.request<{ data?: unknown[]; _pagination?: { totalElements?: number } }>(
+      '/compute/instances?size=1',
+    );
+    const totalInstances = Number(res._pagination?.totalElements ?? (Array.isArray(res.data) ? res.data.length : 0));
+    return {
+      accountName: this.apiUser ?? 'Contabo API',
+      totalInstances: Number.isFinite(totalInstances) ? totalInstances : 0,
+    };
+  }
+
+  async listStandardImages(): Promise<ContaboRemoteImage[]> {
+    const now = Date.now();
+    if (this.cachedImages && now - this.cachedImages.fetchedAt < 60 * 60 * 1000) {
+      return this.cachedImages.items;
+    }
+    const res = await this.request<{ data?: Array<Record<string, any>> }>(
+      '/compute/images?size=100&standardImage=true',
+    );
+    const items: ContaboRemoteImage[] = (Array.isArray(res.data) ? res.data : []).map((img) => ({
+      imageId: String(img.imageId ?? ''),
+      name: String(img.name ?? ''),
+      osType: String(img.osType ?? ''),
+      version: String(img.version ?? ''),
+      standardImage: Boolean(img.standardImage ?? true),
+    }));
+    this.cachedImages = { fetchedAt: now, items };
+    return items;
+  }
+
+  /** Resolves a curated OS code (e.g. `ubuntu-24.04` or `windows-2022`) to Contabo's live image UUID. */
+  async resolveImageId(osCode: string): Promise<{ os: VultrCatalogOs; imageId: string }> {
+    const os = CURATED_VPS_OPERATING_SYSTEMS.find((o) => o.code === osCode);
+    if (!os) {
+      throw new ContaboApiError('INVALID_OS', `Unsupported operating system "${osCode}".`, 400, false);
+    }
+    const images = await this.listStandardImages();
+    for (const pattern of os.matchPatterns) {
+      const hit = images.find((img) => pattern.test(`${img.name} ${img.version}`));
+      if (hit?.imageId) {
+        return { os, imageId: hit.imageId };
+      }
+    }
+    // Broader family fallback (e.g. Ubuntu or Windows Server standard)
+    const fallback = images.find((img) =>
+      os.family === 'WINDOWS' ? /windows/i.test(img.osType || img.name) : /ubuntu/i.test(img.name),
+    );
+    if (fallback?.imageId) {
+      return { os, imageId: fallback.imageId };
+    }
+    throw new ContaboApiError(
+      'CONTABO_IMAGE_NOT_FOUND',
+      `Could not find an active Contabo OS image matching "${os.name}".`,
+      404,
+      false,
+    );
+  }
+
+  /** Creates a password secret in Contabo Secrets API and returns its numeric secretId. */
+  async createPasswordSecret(name: string, password: string): Promise<number> {
+    const res = await this.request<{ data?: Array<{ secretId?: number }> }>('/secrets', {
+      method: 'POST',
+      body: {
+        name: name.replace(/[^a-zA-Z0-9._-]/g, '-').slice(0, 60),
+        type: 'password',
+        value: password,
+      },
+    });
+    const secretId = res.data?.[0]?.secretId;
+    if (typeof secretId !== 'number') {
+      throw new ContaboApiError('CONTABO_SECRET_ERROR', 'Contabo Secrets API did not return a secretId.', 502, true);
+    }
+    return secretId;
+  }
+
+  async createInstance(params: {
+    region: string;
+    productId: string;
+    imageId: string;
+    displayName: string;
+    osFamily: 'LINUX' | 'WINDOWS';
+  }): Promise<ContaboRemoteInstance> {
+    const password = generateStrongVpsPassword();
+    const secretId = await this.createPasswordSecret(`do-vps-${Date.now().toString(36)}`, password);
+    const defaultUser = params.osFamily === 'WINDOWS' ? 'admin' : 'root';
+
+    const res = await this.request<{ data?: Array<Record<string, any>> }>('/compute/instances', {
+      method: 'POST',
+      body: {
+        imageId: params.imageId,
+        productId: params.productId,
+        region: mapRegionToContabo(params.region),
+        period: 1,
+        displayName: params.displayName.slice(0, 64),
+        rootPassword: secretId,
+        defaultUser,
+      },
+    });
+
+    const first = res.data?.[0];
+    if (!first?.instanceId) {
+      throw new ContaboApiError('CONTABO_INVALID_RESPONSE', 'Contabo API did not return an instanceId.', 502, true);
+    }
+    return this.normalizeInstance({ ...first, defaultUser }, password);
+  }
+
+  async getInstance(instanceId: string): Promise<ContaboRemoteInstance> {
+    const res = await this.request<{ data?: Array<Record<string, any>> }>(
+      `/compute/instances/${encodeURIComponent(instanceId)}`,
+    );
+    const first = res.data?.[0];
+    if (!first?.instanceId) {
+      throw new ContaboApiError('CONTABO_NOT_FOUND', 'Server instance was not found on Contabo.', 404, false);
+    }
+    return this.normalizeInstance(first);
+  }
+
+  async startInstance(instanceId: string): Promise<void> {
+    await this.request<void>(`/compute/instances/${encodeURIComponent(instanceId)}/actions/start`, { method: 'POST' });
+  }
+
+  async stopInstance(instanceId: string): Promise<void> {
+    await this.request<void>(`/compute/instances/${encodeURIComponent(instanceId)}/actions/stop`, { method: 'POST' });
+  }
+
+  async restartInstance(instanceId: string): Promise<void> {
+    await this.request<void>(`/compute/instances/${encodeURIComponent(instanceId)}/actions/restart`, { method: 'POST' });
+  }
+
+  async reinstallInstance(params: {
+    instanceId: string;
+    imageId: string;
+    osFamily: 'LINUX' | 'WINDOWS';
+  }): Promise<ContaboRemoteInstance> {
+    const password = generateStrongVpsPassword();
+    const secretId = await this.createPasswordSecret(`do-reinstall-${Date.now().toString(36)}`, password);
+    const defaultUser = params.osFamily === 'WINDOWS' ? 'admin' : 'root';
+
+    const res = await this.request<{ data?: Array<Record<string, any>> }>(
+      `/compute/instances/${encodeURIComponent(params.instanceId)}`,
+      {
+        method: 'PUT',
+        body: {
+          imageId: params.imageId,
+          rootPassword: secretId,
+          defaultUser,
+        },
+      },
+    );
+    const first = res.data?.[0];
+    if (first?.instanceId) {
+      return this.normalizeInstance({ ...first, defaultUser }, password);
+    }
+    const fetched = await this.getInstance(params.instanceId);
+    return { ...fetched, generatedPassword: password };
+  }
+
+  async cancelInstance(instanceId: string): Promise<void> {
+    try {
+      await this.request<void>(`/compute/instances/${encodeURIComponent(instanceId)}/cancel`, { method: 'POST' });
+    } catch (err) {
+      if (err instanceof ContaboApiError && err.statusCode === 404) {
+        // Fallback path in case endpoint version expects /actions/cancel; ignore 404 if already gone
+        try {
+          await this.request<void>(`/compute/instances/${encodeURIComponent(instanceId)}/actions/cancel`, { method: 'POST' });
+        } catch (err2) {
+          if (err2 instanceof ContaboApiError && err2.statusCode === 404) return;
+          throw err2;
+        }
+        return;
+      }
+      throw err;
+    }
+  }
+}
