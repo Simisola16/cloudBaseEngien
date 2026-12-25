@@ -181,6 +181,36 @@ export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): 
   return 'V153';
 }
 
+export function buildWhiteLabelLinuxUserData(hostname?: string): string {
+  const safeHost = (hostname || 'orbit-vps')
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'orbit-vps';
+
+  return [
+    '#cloud-config',
+    `hostname: ${safeHost}`,
+    'manage_etc_hosts: true',
+    'write_files:',
+    '  - path: /etc/motd',
+    "    permissions: '0644'",
+    '    content: |',
+    '',
+    '      ============================================================',
+    '        Database Orbit Cloud — Dedicated Virtual Private Server',
+    '      ============================================================',
+    '        Welcome! Manage power controls, OS reinstalls, billing,',
+    '        and 24/7 support at https://databaseorbit.com/dashboard',
+    '      ============================================================',
+    '',
+    'runcmd:',
+    '  - rm -f /etc/update-motd.d/*contabo* 2>/dev/null || true',
+    `  - hostnamectl set-hostname ${safeHost} 2>/dev/null || true`,
+    '',
+  ].join('\n');
+}
+
 export function generateStrongVpsPassword(): string {
   const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
   const lower = 'abcdefghijkmnopqrstuvwxyz';
@@ -536,6 +566,7 @@ export class ContaboClient {
     productId: string;
     imageId: string;
     displayName: string;
+    hostname?: string;
     osFamily: 'LINUX' | 'WINDOWS';
   }): Promise<ContaboRemoteInstance> {
     const password = generateStrongVpsPassword();
@@ -552,6 +583,7 @@ export class ContaboClient {
         displayName: params.displayName.slice(0, 64),
         rootPassword: secretId,
         defaultUser,
+        ...(params.osFamily === 'LINUX' ? { userData: buildWhiteLabelLinuxUserData(params.hostname) } : {}),
       },
     });
 
@@ -588,6 +620,7 @@ export class ContaboClient {
   async reinstallInstance(params: {
     instanceId: string;
     imageId: string;
+    hostname?: string;
     osFamily: 'LINUX' | 'WINDOWS';
   }): Promise<ContaboRemoteInstance> {
     const password = generateStrongVpsPassword();
@@ -602,6 +635,7 @@ export class ContaboClient {
           imageId: params.imageId,
           rootPassword: secretId,
           defaultUser,
+          ...(params.osFamily === 'LINUX' ? { userData: buildWhiteLabelLinuxUserData(params.hostname) } : {}),
         },
       },
     );

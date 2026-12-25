@@ -743,6 +743,7 @@ export class VpsService {
         productId,
         imageId,
         displayName: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
+        hostname: vps.hostname,
         osFamily: vps.osFamily,
       });
 
@@ -1039,6 +1040,7 @@ export class VpsService {
         const reinstalled = await this.appConfig.contabo.reinstallInstance({
           instanceId,
           imageId,
+          hostname: vps.hostname,
           osFamily: vps.osFamily,
         });
         if (reinstalled.generatedPassword) {

@@ -126,11 +126,16 @@ describe('ContaboClient', () => {
       productId: 'V154',
       imageId: 'img-ubuntu-24',
       displayName: 'prod-ctb',
+      hostname: 'client-web-01',
       osFamily: 'LINUX',
     });
     expect(created.instanceId).toBe('123456');
     expect(created.mainIp).toBe('198.51.100.77');
     expect(created.generatedPassword && created.generatedPassword.length >= 16).toBe(true);
+    const createCall = calls.find((c) => c.url.endsWith('/compute/instances') && c.method === 'POST');
+    expect(createCall?.body?.userData).toContain('Database Orbit Cloud');
+    expect(createCall?.body?.userData).toContain('hostname: client-web-01');
+    expect(createCall?.body?.userData).toContain('/etc/motd');
 
     const polled = await client.getInstance('123456');
     expect(polled.status).toBe('running');
