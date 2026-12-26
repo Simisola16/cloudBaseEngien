@@ -56,7 +56,9 @@ export class AdminController {
       activeSubscriptions,
       activeDeployments,
       provisioningFailures24h,
-      providers,
+      vpsInstances,
+      activePublicVpsPlans,
+      redisHealth,
       paidInvoices,
       providerCosts,
       recentActivity,
@@ -66,13 +68,22 @@ export class AdminController {
       this.prisma.subscription.findMany({ where: { status: { in: ['ACTIVE', 'TRIALING'] } }, include: { plan: true } }),
       this.prisma.databaseInstance.count({ where: { status: 'ACTIVE', deletedAt: null } }),
       this.prisma.deploymentJob.count({ where: { status: 'FAILED', createdAt: { gte: since24h } } }),
-      this.prisma.provider.findMany({ orderBy: { name: 'asc' } }),
+      this.prisma.vpsInstance.findMany({
+        select: {
+          status: true,
+          priceCents: true,
+          estimatedCostCents: true,
+          updatedAt: true,
+        },
+      }),
+      this.prisma.vpsPlan.count({ where: { isActive: true, isPublic: true } }),
+      this.queue.checkHealth().catch(() => ({ status: 'error', detail: 'Unable to check Redis' })),
       this.prisma.invoice.findMany({ where: { status: 'PAID' }, orderBy: { paidAt: 'asc' }, take: 500 }),
       this.prisma.providerCost.findMany({ orderBy: { periodStart: 'asc' }, take: 500 }),
       this.prisma.auditLog.findMany({ orderBy: { createdAt: 'desc' }, take: 15 }),
     ]);
 
-    const mrrCents = activeSubscriptions.reduce((acc, sub) => {
+    const subscriptionMrrCents = activeSubscriptions.reduce((acc, sub) => {
       const price = priceForInterval(
         {
           monthlyPriceCents: sub.plan.monthlyPriceCents,
@@ -85,16 +96,123 @@ export class AdminController {
       return acc + (price.effectiveMonthlyCents ?? 0);
     }, 0);
 
-    const providerHealth = await Promise.all(
-      providers.map(async (p) => ({
-        code: p.code,
-        name: p.name,
-        isEnabled: p.isEnabled,
-        healthStatus: p.healthStatus,
-        availability: await this.runtime.computeAvailability(p),
-        lastHealthCheckAt: p.lastHealthCheckAt,
-      })),
-    );
+    const vpsCounts = {
+      active: 0,
+      provisioning: 0,
+      stopped: 0,
+      suspended: 0,
+      failed: 0,
+      pendingPayment: 0,
+      total: 0,
+    };
+    let vpsMonthlyRecurringCents = 0;
+    let vpsEstimatedMonthlyCostCents = 0;
+    let vpsProvisioningFailures24h = 0;
+
+    for (const inst of vpsInstances) {
+      if (inst.status === 'CANCELED') continue;
+      vpsCounts.total += 1;
+      if (inst.status === 'ACTIVE') vpsCounts.active += 1;
+      else if (inst.status === 'PROVISIONING' || inst.status === 'REINSTALLING') vpsCounts.provisioning += 1;
+      else if (inst.status === 'STOPPED') vpsCounts.stopped += 1;
+      else if (inst.status === 'SUSPENDED') vpsCounts.suspended += 1;
+      else if (inst.status === 'FAILED') {
+        vpsCounts.failed += 1;
+        if (inst.updatedAt >= since24h) vpsProvisioningFailures24h += 1;
+      } else if (inst.status === 'PENDING_PAYMENT') vpsCounts.pendingPayment += 1;
+
+      if (
+        inst.status === 'ACTIVE' ||
+        inst.status === 'STOPPED' ||
+        inst.status === 'PROVISIONING' ||
+        inst.status === 'REINSTALLING'
+      ) {
+        vpsMonthlyRecurringCents += inst.priceCents;
+        vpsEstimatedMonthlyCostCents += inst.estimatedCostCents;
+      }
+    }
+
+    const mrrCents = subscriptionMrrCents + vpsMonthlyRecurringCents;
+    const vpsMarginCents = vpsMonthlyRecurringCents - vpsEstimatedMonthlyCostCents;
+
+    // Live Contabo VPS API health check (cached OAuth token, safe fallback on error)
+    let contaboStatus: 'HEALTHY' | 'UNCONFIGURED' | 'ERROR' = 'UNCONFIGURED';
+    let contaboDetail = 'Contabo API credentials are not configured in server environment.';
+    let contaboError: string | null = null;
+    if (this.appConfig.contabo.isConfigured) {
+      try {
+        const info = await this.appConfig.contabo.testConnection();
+        contaboStatus = 'HEALTHY';
+        contaboDetail = `${info.accountName} · ${info.totalInstances} upstream node${info.totalInstances === 1 ? '' : 's'} · ${activePublicVpsPlans} active plan${activePublicVpsPlans === 1 ? '' : 's'}`;
+      } catch (err) {
+        contaboStatus = 'ERROR';
+        contaboError = (err as Error).message || 'Contabo API authentication or connectivity failed.';
+        contaboDetail = 'Upstream VPS API returned an error during live check.';
+      }
+    }
+
+    const flags = this.appConfig.config.flags;
+    const vpsInfrastructureHealth = [
+      {
+        code: 'contabo-vps',
+        name: 'Contabo Cloud VPS API',
+        category: 'VPS Provisioning',
+        status: contaboStatus,
+        availability: contaboStatus === 'HEALTHY' ? 'ACTIVE' : contaboStatus === 'ERROR' ? 'DEGRADED' : 'AWAITING_CREDENTIALS',
+        detail: contaboDetail,
+        error: contaboError,
+      },
+      {
+        code: 'vps-catalog',
+        name: 'VPS Server Plans & Catalog',
+        category: 'Catalog',
+        status: activePublicVpsPlans > 0 ? 'HEALTHY' : 'UNCONFIGURED',
+        availability: activePublicVpsPlans > 0 ? 'ACTIVE' : 'AWAITING_CREDENTIALS',
+        detail: `${activePublicVpsPlans} public tiers · ${vpsCounts.active} running / ${vpsCounts.total} total client VPS`,
+        error: null,
+      },
+      {
+        code: 'paypal-billing',
+        name: `PayPal Billing Gateway (${flags.paypalMode.toUpperCase()})`,
+        category: 'Payments',
+        status: flags.isPayPalConfigured ? 'HEALTHY' : 'UNCONFIGURED',
+        availability: flags.isPayPalConfigured ? 'ACTIVE' : 'AWAITING_CREDENTIALS',
+        detail: flags.isPayPalWebhookConfigured
+          ? 'USD card checkout, vaulting & live webhooks configured'
+          : flags.isPayPalConfigured
+            ? 'Card checkout configured (webhook ID not set)'
+            : 'PayPal credentials not configured',
+        error: null,
+      },
+      {
+        code: 'resend-email',
+        name: 'Transactional Email Delivery',
+        category: 'Notifications',
+        status: flags.isEmailConfigured ? 'HEALTHY' : 'UNCONFIGURED',
+        availability: flags.isEmailConfigured ? 'ACTIVE' : 'AWAITING_CREDENTIALS',
+        detail: flags.isEmailConfigured
+          ? 'Verification, team invites, VPS credentials, invoices & admin alerts'
+          : 'Email provider credentials not configured',
+        error: null,
+      },
+      {
+        code: 'redis-queue',
+        name: 'Redis & Background Workers',
+        category: 'Control Plane',
+        status:
+          redisHealth.status === 'up'
+            ? 'HEALTHY'
+            : redisHealth.status === 'unconfigured'
+              ? 'UNCONFIGURED'
+              : 'ERROR',
+        availability: redisHealth.status === 'up' ? 'ACTIVE' : 'DEGRADED',
+        detail:
+          redisHealth.status === 'up'
+            ? 'Async VPS provisioning, billing sync & reconciliation active'
+            : 'Redis queue unavailable or unconfigured',
+        error: null,
+      },
+    ];
 
     const revByMonth = new Map<string, number>();
     for (const inv of paidInvoices) {
@@ -111,10 +229,27 @@ export class AdminController {
       totalCustomers,
       activeSubscriptions: activeSubscriptions.length,
       mrrCents,
+      subscriptionMrrCents,
       newRegistrations30d,
       activeDeployments,
       provisioningFailures24h,
-      providerHealth,
+      vpsSummary: {
+        ...vpsCounts,
+        activePublicPlans: activePublicVpsPlans,
+        monthlyRecurringCents: vpsMonthlyRecurringCents,
+        estimatedMonthlyCostCents: vpsEstimatedMonthlyCostCents,
+        marginCents: vpsMarginCents,
+        provisioningFailures24h: vpsProvisioningFailures24h,
+      },
+      vpsInfrastructureHealth,
+      providerHealth: vpsInfrastructureHealth.map((item) => ({
+        code: item.code,
+        name: item.name,
+        isEnabled: item.status !== 'UNCONFIGURED',
+        healthStatus: item.status,
+        availability: item.availability,
+        lastHealthCheckAt: new Date().toISOString(),
+      })),
       revenueSeries: [...revByMonth.entries()].map(([month, revenueCents]) => ({ month, revenueCents })),
       costSeries: [...costByMonth.entries()].map(([month, providerCostCents]) => ({ month, providerCostCents })),
       recentActivity,
