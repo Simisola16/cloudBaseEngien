@@ -1,8 +1,11 @@
-import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, HttpCode, HttpStatus, Param, Patch, Post, Query, Req, Res } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
-import { assignableOrgRoles, generateOpaqueToken, hashOpaqueToken } from '@cloudbase/auth';
-import { OrganizationRole, slugify } from '@cloudbase/shared';
-import { CurrentAuth, type AuthContext, type AuthedRequest } from '../common/auth.guard';
+import type { Response } from 'express';
+import { assignableOrgRoles, generateOpaqueToken, hashOpaqueToken, hashPassword, signAccessToken } from '@cloudbase/auth';
+import { OrganizationRole, passwordSchema, slugify } from '@cloudbase/shared';
+import { sanitizePlainText } from '@cloudbase/security';
+import { CurrentAuth, Public, type AuthContext, type AuthedRequest } from '../common/auth.guard';
+import { extractClientIp } from '../common/client-ip';
 import { PrismaService } from '../common/prisma.service';
 import { AppConfigService } from '../common/config.service';
 import { AppError } from '../common/errors';
@@ -227,6 +230,23 @@ export class OrganizationsController {
     if (!email || !email.includes('@')) {
       throw new AppError('VALIDATION_FAILED', 'Valid email address is required.', HttpStatus.BAD_REQUEST);
     }
+
+    const existingUser = await this.prisma.user.findUnique({ where: { email }, select: { id: true, deletedAt: true } });
+    if (existingUser && !existingUser.deletedAt) {
+      const alreadyMember = await this.prisma.organizationMember.findUnique({
+        where: { organizationId_userId: { organizationId: id, userId: existingUser.id } },
+      });
+      if (alreadyMember) {
+        throw new AppError('CONFLICT', `${email} is already a member of this workspace.`, HttpStatus.CONFLICT);
+      }
+    }
+
+    // Revoke older pending invites for the same email in this org so only the latest link is active
+    await this.prisma.invitation.updateMany({
+      where: { organizationId: id, email, acceptedAt: null, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+
     const token = generateOpaqueToken(24);
     const invitation = await this.prisma.invitation.create({
       data: {
@@ -249,7 +269,7 @@ export class OrganizationsController {
       requestId: req.requestId,
     });
     if (!this.appConfig.config.isTest) {
-      void this.emailService
+      await this.emailService
         .sendTeamInvitationEmail({
           to: email,
           inviterName: auth.name || auth.email,
@@ -261,7 +281,7 @@ export class OrganizationsController {
     }
     const devAcceptUrl =
       this.appConfig.config.isDevelopment || this.appConfig.config.isTest
-        ? `${this.appConfig.config.webPublicUrl}/dashboard/team?invite=${token.token}`
+        ? `${this.appConfig.config.webPublicUrl}/auth/accept-invite?token=${token.token}`
         : undefined;
     return { invitation, ...(devAcceptUrl ? { devAcceptUrl, devInviteToken: token.token } : {}) };
   }
@@ -277,6 +297,170 @@ export class OrganizationsController {
       data: { revokedAt: new Date() },
     });
     return { revoked: true };
+  }
+
+  @Public()
+  @Get('invitations/preview')
+  async previewInvitation(@Query('token') token?: string) {
+    const rawToken = String(token ?? '').trim();
+    if (!rawToken) {
+      throw new AppError('VALIDATION_FAILED', 'Invitation token is required.', HttpStatus.BAD_REQUEST);
+    }
+    const inv = await this.prisma.invitation.findUnique({
+      where: { tokenHash: hashOpaqueToken(rawToken) },
+      include: {
+        organization: { select: { id: true, name: true, deletedAt: true } },
+        invitedBy: { select: { name: true, email: true } },
+      },
+    });
+    if (!inv || inv.organization.deletedAt) {
+      throw new AppError('NOT_FOUND', 'This invitation link is invalid.', HttpStatus.NOT_FOUND);
+    }
+    if (inv.revokedAt) {
+      throw new AppError('VALIDATION_FAILED', 'This invitation was revoked by the workspace administrator.', HttpStatus.BAD_REQUEST);
+    }
+    if (inv.acceptedAt) {
+      throw new AppError('CONFLICT', 'This invitation has already been accepted. Please sign in to access your workspace.', HttpStatus.CONFLICT);
+    }
+    if (inv.expiresAt < new Date()) {
+      throw new AppError('VALIDATION_FAILED', 'This invitation link has expired. Ask your workspace administrator to send a new invite.', HttpStatus.BAD_REQUEST);
+    }
+
+    const existingUser = await this.prisma.user.findUnique({
+      where: { email: inv.email.toLowerCase() },
+      select: { id: true, deletedAt: true },
+    });
+
+    return {
+      email: inv.email.toLowerCase(),
+      role: inv.role,
+      organizationId: inv.organizationId,
+      organizationName: inv.organization.name,
+      inviterName: inv.invitedBy?.name || inv.invitedBy?.email || 'Workspace Administrator',
+      expiresAt: inv.expiresAt.toISOString(),
+      accountExists: Boolean(existingUser && !existingUser.deletedAt),
+    };
+  }
+
+  @Public()
+  @Post('invitations/accept-with-password')
+  @HttpCode(HttpStatus.OK)
+  async acceptInvitationWithPassword(
+    @Body() body: { token?: string; name?: string; password?: string },
+    @Req() req: AuthedRequest,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const rawToken = String(body?.token ?? '').trim();
+    if (!rawToken) {
+      throw new AppError('VALIDATION_FAILED', 'Invitation token is required.', HttpStatus.BAD_REQUEST);
+    }
+    const parsedPassword = passwordSchema.safeParse(body?.password ?? '');
+    if (!parsedPassword.success) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        parsedPassword.error.issues[0]?.message || 'Password must be at least 12 characters with uppercase, lowercase, and a number.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const inv = await this.prisma.invitation.findUnique({
+      where: { tokenHash: hashOpaqueToken(rawToken) },
+      include: { organization: { select: { id: true, name: true, deletedAt: true } } },
+    });
+    if (!inv || inv.organization.deletedAt || inv.acceptedAt || inv.revokedAt || inv.expiresAt < new Date()) {
+      throw new AppError('VALIDATION_FAILED', 'Invitation is invalid, revoked, already used, or expired.', HttpStatus.BAD_REQUEST);
+    }
+
+    const email = inv.email.toLowerCase();
+    const existing = await this.prisma.user.findUnique({ where: { email } });
+    if (existing && !existing.deletedAt) {
+      throw new AppError(
+        'ACCOUNT_EXISTS',
+        'An account already exists for this email address. Please sign in with your existing password to accept this invitation.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const cleanName = sanitizePlainText(body?.name ?? '', 100) || email.split('@')[0] || 'Team Member';
+    const passwordHash = await hashPassword(parsedPassword.data, this.appConfig.config.isTest ? 4 : 12);
+
+    const user = await this.prisma.user.create({
+      data: {
+        email,
+        name: cleanName,
+        passwordHash,
+        role: 'CUSTOMER',
+        status: 'ACTIVE',
+        emailVerifiedAt: new Date(),
+        lastLoginAt: new Date(),
+      },
+    });
+
+    await this.prisma.organizationMember.upsert({
+      where: { organizationId_userId: { organizationId: inv.organizationId, userId: user.id } },
+      update: { role: inv.role },
+      create: { organizationId: inv.organizationId, userId: user.id, role: inv.role },
+    });
+
+    await this.prisma.invitation.update({
+      where: { id: inv.id },
+      data: { acceptedAt: new Date() },
+    });
+
+    const refresh = generateOpaqueToken(32);
+    const expiresAt = new Date(Date.now() + this.appConfig.config.refreshTokenTtlSeconds * 1000);
+    const clientIp = extractClientIp(req.ip, req.headers) ?? null;
+    const session = await this.prisma.session.create({
+      data: {
+        userId: user.id,
+        refreshTokenHash: refresh.hash,
+        ipAddress: clientIp,
+        userAgent: req.header('user-agent') ?? null,
+        expiresAt,
+      },
+    });
+
+    const isProd = this.appConfig.config.isProduction;
+    res.cookie('cb_refresh', refresh.token, {
+      httpOnly: true,
+      sameSite: isProd ? 'none' : 'lax',
+      secure: isProd,
+      path: '/v1/auth',
+      maxAge: this.appConfig.config.refreshTokenTtlSeconds * 1000,
+    });
+
+    const accessToken = signAccessToken(
+      { sub: user.id, sid: session.id, role: user.role },
+      this.appConfig.config.authSecret,
+      this.appConfig.config.accessTokenTtlSeconds,
+    );
+
+    await this.audit.log({
+      actorId: user.id,
+      organizationId: inv.organizationId,
+      action: 'organization.invitation.accepted_with_password',
+      resourceType: 'Invitation',
+      resourceId: inv.id,
+      metadata: { email, role: inv.role, organizationName: inv.organization.name },
+      ipAddress: clientIp ?? undefined,
+      requestId: req.requestId,
+    });
+
+    return {
+      accessToken,
+      expiresIn: this.appConfig.config.accessTokenTtlSeconds,
+      organizationId: inv.organizationId,
+      organizationName: inv.organization.name,
+      user: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        mfaEnabled: user.mfaEnabled,
+        emailVerified: true,
+        createdAt: user.createdAt.toISOString(),
+      },
+    };
   }
 
   @Post('invitations/accept')

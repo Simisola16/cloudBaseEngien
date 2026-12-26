@@ -579,7 +579,7 @@ export class EmailService {
     role: string;
     inviteToken: string;
   }): Promise<SendEmailResult> {
-    const acceptUrl = `${this.webUrl}/dashboard/team?invite=${encodeURIComponent(params.inviteToken)}`;
+    const acceptUrl = `${this.webUrl}/auth/accept-invite?token=${encodeURIComponent(params.inviteToken)}`;
     const roleLabel = params.role.replace(/_/g, ' ');
     const rendered = this.renderExecutiveEmail({
       preheader: `${params.inviterName} invited you to join ${params.organizationName} on Database Orbit.`,
@@ -592,8 +592,9 @@ export class EmailService {
         { label: 'Assigned Role', value: roleLabel },
         { label: 'Invitation Valid', value: '7 days' },
       ],
-      cta: { label: 'Accept Workspace Invitation', url: acceptUrl },
-      secondaryNote: 'Sign in or create an account using this exact email address to accept the invitation.',
+      cta: { label: 'Accept Invitation & Set Password', url: acceptUrl },
+      secondaryNote:
+        'Click the button above to create your login password and access the company workspace (or sign in if you already have a Database Orbit account with this email).',
       footerCategory: 'Workspace Collaboration Notification',
     });
     return this.send({
