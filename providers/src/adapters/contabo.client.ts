@@ -201,12 +201,42 @@ export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): 
   return 'V153';
 }
 
-export function buildWhiteLabelLinuxUserData(hostname?: string): string {
+export function buildWhiteLabelLinuxUserData(
+  hostname?: string,
+  customUsername?: string,
+  password?: string,
+): string {
   const safeHost = (hostname || 'orbit-vps')
     .toLowerCase()
     .replace(/[^a-z0-9-]+/g, '-')
     .replace(/^-+|-+$/g, '')
     .slice(0, 48) || 'orbit-vps';
+
+  const normalizedUser = customUsername?.trim().toLowerCase();
+  const needsCustomLinuxUser = Boolean(
+    normalizedUser && normalizedUser !== 'root' && normalizedUser !== 'admin' && /^[a-z][a-z0-9_-]{2,31}$/.test(normalizedUser),
+  );
+
+  const runcmdLines: string[] = [
+    '  - rm -f /etc/update-motd.d/*contabo* 2>/dev/null || true',
+    `  - hostnamectl set-hostname ${safeHost} 2>/dev/null || true`,
+  ];
+
+  if (needsCustomLinuxUser && normalizedUser) {
+    runcmdLines.push(
+      `  - id -u ${normalizedUser} >/dev/null 2>&1 || useradd -m -s /bin/bash ${normalizedUser}`,
+      `  - usermod -aG sudo ${normalizedUser} 2>/dev/null || usermod -aG wheel ${normalizedUser} 2>/dev/null || true`,
+      `  - printf '%s\\n' '${normalizedUser} ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/90-orbit-admin && chmod 0440 /etc/sudoers.d/90-orbit-admin`,
+    );
+    if (password) {
+      const b64 = Buffer.from(`${normalizedUser}:${password}\n`, 'utf8').toString('base64');
+      runcmdLines.push(`  - printf '%s' '${b64}' | base64 -d | chpasswd`);
+    }
+    runcmdLines.push(
+      `  - sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config 2>/dev/null || true`,
+      '  - systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true',
+    );
+  }
 
   return [
     '#cloud-config',
@@ -225,10 +255,72 @@ export function buildWhiteLabelLinuxUserData(hostname?: string): string {
     '      ============================================================',
     '',
     'runcmd:',
-    '  - rm -f /etc/update-motd.d/*contabo* 2>/dev/null || true',
-    `  - hostnamectl set-hostname ${safeHost} 2>/dev/null || true`,
+    ...runcmdLines,
     '',
   ].join('\n');
+}
+
+export function buildWindowsCustomUserData(customUsername: string, password: string): string {
+  const safeUser = customUsername.trim().toLowerCase();
+  const pwB64 = Buffer.from(password, 'utf8').toString('base64');
+  return [
+    '#ps1_sysnative',
+    '$ErrorActionPreference = "SilentlyContinue"',
+    `$pw = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String("${pwB64}"))`,
+    '$sec = ConvertTo-SecureString $pw -AsPlainText -Force',
+    `if (-not (Get-LocalUser -Name "${safeUser}" -ErrorAction SilentlyContinue)) {`,
+    `  New-LocalUser -Name "${safeUser}" -Password $sec -FullName "${safeUser}" -PasswordNeverExpires`,
+    '} else {',
+    `  Set-LocalUser -Name "${safeUser}" -Password $sec`,
+    '}',
+    `Add-LocalGroupMember -Group "Administrators" -Member "${safeUser}"`,
+    `Add-LocalGroupMember -Group "Remote Desktop Users" -Member "${safeUser}"`,
+    '',
+  ].join('\n');
+}
+
+const RESERVED_VPS_USERNAMES = new Set([
+  'daemon',
+  'bin',
+  'sys',
+  'sync',
+  'games',
+  'man',
+  'lp',
+  'mail',
+  'news',
+  'uucp',
+  'proxy',
+  'www-data',
+  'backup',
+  'nobody',
+  'sshd',
+  'system',
+  'guest',
+  'krbtgt',
+  'postgres',
+  'mysql',
+  'mongodb',
+  'defaultaccount',
+  'wdagutilityaccount',
+]);
+
+/**
+ * Validates a customer-chosen VPS login username (default: "administrator").
+ * Returns null if valid, or a clear user-facing error message otherwise.
+ */
+export function validateVpsUsername(raw: string): string | null {
+  const clean = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (clean.length < 3 || clean.length > 32) {
+    return 'Username must be between 3 and 32 characters long.';
+  }
+  if (!/^[a-z][a-z0-9_-]{2,31}$/.test(clean)) {
+    return 'Username must start with a letter and use only lowercase letters, numbers, hyphens, or underscores.';
+  }
+  if (RESERVED_VPS_USERNAMES.has(clean)) {
+    return `Username "${clean}" is reserved by the operating system. Please choose another username.`;
+  }
+  return null;
 }
 
 export function generateStrongVpsPassword(): string {
@@ -255,6 +347,38 @@ export function generateStrongVpsPassword(): string {
     chars[j] = tmp;
   }
   return chars.join('');
+}
+
+/**
+ * Validates a customer-supplied root / Administrator VPS password for both Linux & Windows Server.
+ * Returns null when valid, or a clear user-facing error message otherwise.
+ */
+export function validateVpsRootPassword(password: string): string | null {
+  if (typeof password !== 'string' || password.length < 10) {
+    return 'Server password must be at least 10 characters long.';
+  }
+  if (password.length > 64) {
+    return 'Server password must be 64 characters or fewer.';
+  }
+  if (/\s/.test(password)) {
+    return 'Server password cannot contain spaces.';
+  }
+  if (!/^[\x21-\x7E]+$/.test(password)) {
+    return 'Server password must use standard printable ASCII characters only.';
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Server password must include at least one uppercase letter (A-Z).';
+  }
+  if (!/[a-z]/.test(password)) {
+    return 'Server password must include at least one lowercase letter (a-z).';
+  }
+  if (!/\d/.test(password)) {
+    return 'Server password must include at least one number (0-9).';
+  }
+  if (!/[^A-Za-z0-9]/.test(password)) {
+    return 'Server password must include at least one symbol (e.g. !@#$%^&*).';
+  }
+  return null;
 }
 
 export interface ContaboRemoteImage {
@@ -588,10 +712,44 @@ export class ContaboClient {
     displayName: string;
     hostname?: string;
     osFamily: 'LINUX' | 'WINDOWS';
+    adminUsername?: string;
+    rootPassword?: string;
   }): Promise<ContaboRemoteInstance> {
-    const password = generateStrongVpsPassword();
+    let password: string;
+    if (params.rootPassword) {
+      const validationErr = validateVpsRootPassword(params.rootPassword);
+      if (validationErr) {
+        throw new ContaboApiError('INVALID_PASSWORD', validationErr, 400, false);
+      }
+      password = params.rootPassword;
+    } else {
+      password = generateStrongVpsPassword();
+    }
+
+    const chosenUsername = (params.adminUsername || 'administrator').trim().toLowerCase();
+    const userErr = validateVpsUsername(chosenUsername);
+    if (userErr) {
+      throw new ContaboApiError('INVALID_USERNAME', userErr, 400, false);
+    }
+
     const secretId = await this.createPasswordSecret(`do-vps-${Date.now().toString(36)}`, password);
-    const defaultUser = params.osFamily === 'WINDOWS' ? 'admin' : 'root';
+    // Contabo API strictly allows defaultUser: 'root' | 'admin' (Linux) or 'administrator' | 'admin' (Windows).
+    // Any other customer-chosen username (including 'administrator' on Linux) is provisioned via userData.
+    const apiDefaultUser =
+      params.osFamily === 'WINDOWS'
+        ? chosenUsername === 'admin'
+          ? 'admin'
+          : 'administrator'
+        : chosenUsername === 'admin'
+          ? 'admin'
+          : 'root';
+
+    const userData =
+      params.osFamily === 'LINUX'
+        ? buildWhiteLabelLinuxUserData(params.hostname, chosenUsername, password)
+        : chosenUsername !== 'administrator' && chosenUsername !== 'admin'
+          ? buildWindowsCustomUserData(chosenUsername, password)
+          : undefined;
 
     const res = await this.request<{ data?: Array<Record<string, any>> }>('/compute/instances', {
       method: 'POST',
@@ -602,8 +760,8 @@ export class ContaboClient {
         period: 1,
         displayName: params.displayName.slice(0, 64),
         rootPassword: secretId,
-        defaultUser,
-        ...(params.osFamily === 'LINUX' ? { userData: buildWhiteLabelLinuxUserData(params.hostname) } : {}),
+        defaultUser: apiDefaultUser,
+        ...(userData ? { userData } : {}),
       },
     });
 
@@ -611,7 +769,7 @@ export class ContaboClient {
     if (!first?.instanceId) {
       throw new ContaboApiError('CONTABO_INVALID_RESPONSE', 'Contabo API did not return an instanceId.', 502, true);
     }
-    return this.normalizeInstance({ ...first, defaultUser }, password);
+    return this.normalizeInstance({ ...first, defaultUser: chosenUsername }, password);
   }
 
   async getInstance(instanceId: string): Promise<ContaboRemoteInstance> {
@@ -642,10 +800,42 @@ export class ContaboClient {
     imageId: string;
     hostname?: string;
     osFamily: 'LINUX' | 'WINDOWS';
+    adminUsername?: string;
+    rootPassword?: string;
   }): Promise<ContaboRemoteInstance> {
-    const password = generateStrongVpsPassword();
+    let password: string;
+    if (params.rootPassword) {
+      const validationErr = validateVpsRootPassword(params.rootPassword);
+      if (validationErr) {
+        throw new ContaboApiError('INVALID_PASSWORD', validationErr, 400, false);
+      }
+      password = params.rootPassword;
+    } else {
+      password = generateStrongVpsPassword();
+    }
+
+    const chosenUsername = (params.adminUsername || 'administrator').trim().toLowerCase();
+    const userErr = validateVpsUsername(chosenUsername);
+    if (userErr) {
+      throw new ContaboApiError('INVALID_USERNAME', userErr, 400, false);
+    }
+
     const secretId = await this.createPasswordSecret(`do-reinstall-${Date.now().toString(36)}`, password);
-    const defaultUser = params.osFamily === 'WINDOWS' ? 'admin' : 'root';
+    const apiDefaultUser =
+      params.osFamily === 'WINDOWS'
+        ? chosenUsername === 'admin'
+          ? 'admin'
+          : 'administrator'
+        : chosenUsername === 'admin'
+          ? 'admin'
+          : 'root';
+
+    const userData =
+      params.osFamily === 'LINUX'
+        ? buildWhiteLabelLinuxUserData(params.hostname, chosenUsername, password)
+        : chosenUsername !== 'administrator' && chosenUsername !== 'admin'
+          ? buildWindowsCustomUserData(chosenUsername, password)
+          : undefined;
 
     const res = await this.request<{ data?: Array<Record<string, any>> }>(
       `/compute/instances/${encodeURIComponent(params.instanceId)}`,
@@ -654,17 +844,17 @@ export class ContaboClient {
         body: {
           imageId: params.imageId,
           rootPassword: secretId,
-          defaultUser,
-          ...(params.osFamily === 'LINUX' ? { userData: buildWhiteLabelLinuxUserData(params.hostname) } : {}),
+          defaultUser: apiDefaultUser,
+          ...(userData ? { userData } : {}),
         },
       },
     );
     const first = res.data?.[0];
     if (first?.instanceId) {
-      return this.normalizeInstance({ ...first, defaultUser }, password);
+      return this.normalizeInstance({ ...first, defaultUser: chosenUsername }, password);
     }
     const fetched = await this.getInstance(params.instanceId);
-    return { ...fetched, generatedPassword: password };
+    return { ...fetched, defaultUser: chosenUsername, generatedPassword: password };
   }
 
   async cancelInstance(instanceId: string): Promise<void> {

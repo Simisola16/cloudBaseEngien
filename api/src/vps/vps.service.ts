@@ -7,6 +7,8 @@ import {
   CURATED_VPS_OPERATING_SYSTEMS,
   mapPlanToContaboProductId,
   mapRegionToContabo,
+  validateVpsRootPassword,
+  validateVpsUsername,
 } from '@cloudbase/providers';
 import { sanitizePlainText } from '@cloudbase/security';
 import { PrismaService } from '../common/prisma.service';
@@ -135,7 +137,7 @@ export class VpsService {
         name: row.regionName,
       },
       mainIp: row.mainIp ?? null,
-      adminUsername: row.adminUsername ?? (row.osFamily === 'WINDOWS' ? 'Administrator' : 'root'),
+      adminUsername: row.adminUsername ?? 'administrator',
       connectPort: row.connectPort ?? (row.osFamily === 'WINDOWS' ? 3389 : 22),
       priceCents: row.priceCents,
       interval: 'MONTHLY' as const,
@@ -289,6 +291,8 @@ export class VpsService {
     osCode: string;
     region: string;
     label?: string;
+    username?: string;
+    rootPassword?: string;
     ipAddress?: string;
     requestId?: string;
   }) {
@@ -332,6 +336,23 @@ export class VpsService {
       `${plan.name} (${regionDef.code.toUpperCase()})`;
     const hostname = toSafeHostname(cleanLabel);
 
+    const chosenUsername = params.username?.trim()
+      ? params.username.trim().toLowerCase()
+      : 'administrator';
+    const userErr = validateVpsUsername(chosenUsername);
+    if (userErr) {
+      throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
+    }
+
+    let encryptedPassword: string | null = null;
+    if (params.rootPassword && params.rootPassword.length > 0) {
+      const pwError = validateVpsRootPassword(params.rootPassword);
+      if (pwError) {
+        throw new AppError('VALIDATION_FAILED', pwError, HttpStatus.BAD_REQUEST);
+      }
+      encryptedPassword = this.appConfig.cipher.encryptJson({ password: params.rootPassword });
+    }
+
     const created = await this.prisma.vpsInstance.create({
       data: {
         organizationId: params.organizationId,
@@ -346,8 +367,9 @@ export class VpsService {
         regionName: regionDef.name,
         status: 'PENDING_PAYMENT',
         statusMessage: 'Awaiting USD card payment to start automatic deployment.',
-        adminUsername: osDef.family === 'WINDOWS' ? 'Administrator' : 'root',
+        adminUsername: chosenUsername,
         connectPort: osDef.family === 'WINDOWS' ? 3389 : 22,
+        encryptedPassword,
         priceCents,
         estimatedCostCents,
         interval: 'MONTHLY',
@@ -362,7 +384,14 @@ export class VpsService {
       action: 'vps.order.created',
       resourceType: 'VpsInstance',
       resourceId: created.id,
-      metadata: { planCode: plan.code, osCode: osDef.code, region: regionDef.code, priceCents },
+      metadata: {
+        planCode: plan.code,
+        osCode: osDef.code,
+        region: regionDef.code,
+        priceCents,
+        username: chosenUsername,
+        customPasswordSet: Boolean(encryptedPassword),
+      },
       ipAddress: params.ipAddress,
       requestId: params.requestId,
     });
@@ -738,6 +767,17 @@ export class VpsService {
     try {
       const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
       const productId = mapPlanToContaboProductId(vps.plan.contaboProductId, vps.plan.allocatedVcpu ?? vps.plan.vcpu);
+
+      let chosenRootPassword: string | undefined;
+      if (vps.encryptedPassword) {
+        try {
+          const decrypted = this.appConfig.cipher.decryptJson<{ password?: string }>(vps.encryptedPassword);
+          if (decrypted?.password) chosenRootPassword = decrypted.password;
+        } catch {
+          // Fallback to freshly generated password if decryption ever fails
+        }
+      }
+
       const remote = await this.appConfig.contabo.createInstance({
         region: mapRegionToContabo(vps.regionCode),
         productId,
@@ -745,11 +785,13 @@ export class VpsService {
         displayName: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
         hostname: vps.hostname,
         osFamily: vps.osFamily,
+        adminUsername: vps.adminUsername || 'administrator',
+        ...(chosenRootPassword ? { rootPassword: chosenRootPassword } : {}),
       });
 
       const upstreamId = remote.instanceId;
       const resolvedIp = remote.mainIp ?? vps.mainIp;
-      const resolvedUsername = remote.defaultUser || (vps.osFamily === 'WINDOWS' ? 'Administrator' : 'root');
+      const resolvedUsername = remote.defaultUser || vps.adminUsername || 'administrator';
       let encryptedPassword: string | null = vps.encryptedPassword;
       if (remote.generatedPassword) {
         encryptedPassword = this.appConfig.cipher.encryptJson({ password: remote.generatedPassword });
@@ -999,6 +1041,8 @@ export class VpsService {
     actorId: string;
     id: string;
     action: 'start' | 'stop' | 'reboot' | 'reinstall';
+    username?: string;
+    rootPassword?: string;
     ipAddress?: string;
     requestId?: string;
   }) {
@@ -1021,6 +1065,7 @@ export class VpsService {
     let nextStatus = vps.status;
     let statusMessage = vps.statusMessage;
     let encryptedPassword = vps.encryptedPassword;
+    let nextAdminUsername = vps.adminUsername;
 
     try {
       if (params.action === 'start') {
@@ -1036,18 +1081,38 @@ export class VpsService {
         nextStatus = 'ACTIVE';
         statusMessage = 'Reboot signal sent to server.';
       } else if (params.action === 'reinstall') {
+        const chosenUsername = params.username?.trim()
+          ? params.username.trim().toLowerCase()
+          : (vps.adminUsername || 'administrator').toLowerCase();
+        const userErr = validateVpsUsername(chosenUsername);
+        if (userErr) {
+          throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
+        }
+        let chosenPassword: string | undefined;
+        if (params.rootPassword && params.rootPassword.length > 0) {
+          const pwError = validateVpsRootPassword(params.rootPassword);
+          if (pwError) {
+            throw new AppError('VALIDATION_FAILED', pwError, HttpStatus.BAD_REQUEST);
+          }
+          chosenPassword = params.rootPassword;
+        }
         const { imageId } = await this.appConfig.contabo.resolveImageId(vps.osCode);
         const reinstalled = await this.appConfig.contabo.reinstallInstance({
           instanceId,
           imageId,
           hostname: vps.hostname,
           osFamily: vps.osFamily,
+          adminUsername: chosenUsername,
+          ...(chosenPassword ? { rootPassword: chosenPassword } : {}),
         });
         if (reinstalled.generatedPassword) {
           encryptedPassword = this.appConfig.cipher.encryptJson({ password: reinstalled.generatedPassword });
         }
+        nextAdminUsername = reinstalled.defaultUser || chosenUsername;
         nextStatus = 'REINSTALLING';
-        statusMessage = `Reinstalling ${vps.osName}. A fresh root/Administrator password has been generated.`;
+        statusMessage = chosenPassword
+          ? `Reinstalling ${vps.osName} for user "${nextAdminUsername}" with your custom password.`
+          : `Reinstalling ${vps.osName} for user "${nextAdminUsername}". A fresh password has been generated.`;
       } else {
         throw new AppError('VALIDATION_FAILED', 'Invalid server action.', HttpStatus.BAD_REQUEST);
       }
@@ -1063,7 +1128,7 @@ export class VpsService {
 
     const updated = await this.prisma.vpsInstance.update({
       where: { id: vps.id },
-      data: { status: nextStatus, statusMessage, encryptedPassword },
+      data: { status: nextStatus, statusMessage, encryptedPassword, adminUsername: nextAdminUsername },
       include: { plan: true },
     });
 

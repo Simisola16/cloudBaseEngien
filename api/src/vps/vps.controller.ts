@@ -28,7 +28,7 @@ export class VpsController {
   @RequirePermissions('billing:write')
   async createOrder(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; osCode: string; region: string; label?: string },
+    @Body() body: { planCode: string; osCode: string; region: string; label?: string; username?: string; rootPassword?: string },
     @Req() req: AuthedRequest,
   ) {
     return this.vpsService.createDraftOrder({
@@ -38,6 +38,8 @@ export class VpsController {
       osCode: body?.osCode,
       region: body?.region,
       label: body?.label,
+      username: body?.username,
+      rootPassword: body?.rootPassword,
       ipAddress: req.ip,
       requestId: req.requestId,
     });
@@ -79,7 +81,7 @@ export class VpsController {
   async actions(
     @CurrentAuth() auth: AuthContext,
     @Param('id') id: string,
-    @Body() body: { action: 'start' | 'stop' | 'reboot' | 'reinstall' },
+    @Body() body: { action: 'start' | 'stop' | 'reboot' | 'reinstall'; username?: string; rootPassword?: string },
     @Req() req: AuthedRequest,
   ) {
     return this.vpsService.performClientAction({
@@ -87,6 +89,8 @@ export class VpsController {
       actorId: auth.userId,
       id,
       action: body?.action,
+      username: body?.username,
+      rootPassword: body?.rootPassword,
       ipAddress: req.ip,
       requestId: req.requestId,
     });

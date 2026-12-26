@@ -3,6 +3,8 @@ import {
   ContaboClient,
   mapPlanToContaboProductId,
   mapRegionToContabo,
+  validateVpsRootPassword,
+  validateVpsUsername,
 } from '../adapters/contabo.client';
 
 function mockResponse(status: number, body?: unknown): Response {
@@ -131,10 +133,13 @@ describe('ContaboClient', () => {
     });
     expect(created.instanceId).toBe('123456');
     expect(created.mainIp).toBe('198.51.100.77');
+    expect(created.defaultUser).toBe('administrator');
     expect(created.generatedPassword && created.generatedPassword.length >= 16).toBe(true);
     const createCall = calls.find((c) => c.url.endsWith('/compute/instances') && c.method === 'POST');
+    expect(createCall?.body?.defaultUser).toBe('root');
     expect(createCall?.body?.userData).toContain('Database Orbit Cloud');
     expect(createCall?.body?.userData).toContain('hostname: client-web-01');
+    expect(createCall?.body?.userData).toContain('useradd -m -s /bin/bash administrator');
     expect(createCall?.body?.userData).toContain('/etc/motd');
 
     const polled = await client.getInstance('123456');
@@ -148,8 +153,19 @@ describe('ContaboClient', () => {
       instanceId: '123456',
       imageId: 'img-ubuntu-24',
       osFamily: 'LINUX',
+      adminUsername: 'devops_user',
+      rootPassword: 'MyCustom!Password99',
     });
-    expect(reinstalled.generatedPassword).toBeTruthy();
+    expect(reinstalled.generatedPassword).toBe('MyCustom!Password99');
+    expect(reinstalled.defaultUser).toBe('devops_user');
+    const lastSecretCall = [...calls].reverse().find((c) => c.url.endsWith('/secrets') && c.method === 'POST');
+    expect(lastSecretCall?.body?.value).toBe('MyCustom!Password99');
+
+    expect(validateVpsRootPassword('short')).toContain('at least 10');
+    expect(validateVpsRootPassword('MyCustom!Password99')).toBeNull();
+    expect(validateVpsUsername('administrator')).toBeNull();
+    expect(validateVpsUsername('devops_user')).toBeNull();
+    expect(validateVpsUsername('1bad')).toContain('start with a letter');
 
     await client.cancelInstance('123456');
     expect(calls.some((c) => c.url.endsWith('/compute/instances/123456/cancel') && c.method === 'POST')).toBe(true);
