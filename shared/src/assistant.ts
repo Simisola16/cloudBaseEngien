@@ -68,7 +68,7 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     answer:
       'I am **Orbito**, the official AI assistant for **Database Orbit** (`databaseorbit.com`).\n\n' +
       'I can answer any question about Database Orbit, including:\n' +
-      '- **Cloud VPS Hosting** — Linux & Windows Server plans (`$22–$87/mo`), CPU/RAM/SSD specs, OS choices, and 8 global regions\n' +
+      '- **Cloud VPS Hosting** — Linux (`$22–$87/mo`) & licensed Windows Server (`$39–$165/mo`) plans, CPU/RAM/SSD specs, OS choices, and 8 global regions\n' +
       '- **Deployment & Access** — Ordering a server, SSH & Windows RDP login, encrypted credentials, power controls, and OS reinstalls\n' +
       '- **Billing & Payments** — Embedded USD card checkout, saved payment methods, automatic renewals, PDF invoices, and custom enterprise plans\n' +
       '- **Security & Account** — Sign-up, Google Authenticator MFA, team workspaces, API keys, and managed databases\n' +
@@ -152,13 +152,13 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
       'usd',
     ],
     answer:
-      'Database Orbit offers high-performance **Cloud VPS** tiers billed transparently in **USD/month** with dedicated IPv4 and full Linux SSH or Windows RDP access:\n\n' +
-      '- **Cloud Core 4 — $22/mo**: 4 CPU Cores · 8 GB RAM · 80 GB SSD · 200 Mbps Unmetered\n' +
-      '- **Cloud Core 14 — $60/mo**: 14 CPU Cores · 14 GB RAM · 1,200 GB SSD · 300 Mbps Unmetered\n' +
-      '- **Cloud Core 16 — $72/mo**: 16 CPU Cores · 40 GB RAM · 1,200 GB SSD · 500 Mbps Unmetered\n' +
-      '- **Cloud Pro 16 — $80/mo**: 16 CPU Cores · 60 GB RAM · 1,800 GB SSD · 750 Mbps Unmetered\n' +
-      '- **Cloud Ultra 16 — $87/mo**: 16 CPU Cores · 64 GB RAM · 1,800 GB SSD · 900 Mbps Unmetered\n\n' +
-      'Need custom hardware specs or a tailored monthly quote? Click **Contact Sales** or ask me to connect you with a human specialist.',
+      'Database Orbit offers high-performance **Cloud VPS** tiers billed transparently in **USD/month** with dedicated IPv4 and full Linux SSH or licensed Windows Server RDP access:\n\n' +
+      '- **Cloud Core 4 — $22/mo Linux · $39/mo Windows**: 4 CPU Cores · 8 GB RAM · 80 GB SSD · 200 Mbps Unmetered\n' +
+      '- **Cloud Core 14 — $60/mo Linux · $89/mo Windows**: 14 CPU Cores · 14 GB RAM · 1,200 GB SSD · 300 Mbps Unmetered\n' +
+      '- **Cloud Core 16 — $72/mo Linux · $119/mo Windows**: 16 CPU Cores · 40 GB RAM · 1,200 GB SSD · 500 Mbps Unmetered\n' +
+      '- **Cloud Pro 16 — $80/mo Linux · $149/mo Windows**: 16 CPU Cores · 60 GB RAM · 1,800 GB SSD · 750 Mbps Unmetered\n' +
+      '- **Cloud Ultra 16 — $87/mo Linux · $165/mo Windows**: 16 CPU Cores · 64 GB RAM · 1,800 GB SSD · 900 Mbps Unmetered\n\n' +
+      'Windows Server plans include full Microsoft Windows Server licensing with Administrator RDP access. Need custom hardware specs or a tailored monthly quote? Click **Contact Sales** or ask me to connect you with a human specialist.',
     sources: [
       { title: 'Cloud VPS Catalogue', href: '/vps' },
       { title: 'Deploy a VPS', href: '/dashboard/vps/new' },
