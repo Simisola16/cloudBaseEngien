@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Que
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { annualPriceCents, buildPaginationMeta, normalizePagination, planInputSchema, UserRole } from '@cloudbase/shared';
-import { signAccessToken } from '@cloudbase/auth';
+import { generateOpaqueToken, signAccessToken } from '@cloudbase/auth';
 import { billingIntervalDurationMs, estimateMargin, ledgerKey, priceForInterval, type PayPalBillingInterval } from '@cloudbase/billing';
 import { sanitizePlainText } from '@cloudbase/security';
 import {
@@ -255,6 +255,68 @@ export class AdminController {
       this.prisma.invoice.findMany({ where: { organizationId: { in: orgIds } }, orderBy: { createdAt: 'desc' }, take: 20 }),
     ]);
     return { user, deployments, invoices };
+  }
+
+  @Post('customers/:id/send-password-reset')
+  @RequireRoles(UserRole.PLATFORM_ADMIN, UserRole.SUPER_ADMIN)
+  @RequirePermissions('admin:write')
+  async sendCustomerPasswordReset(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ) {
+    const target = await this.prisma.user.findUnique({ where: { id } });
+    if (!target || target.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Client account not found.', HttpStatus.NOT_FOUND);
+    }
+    if (target.email.toLowerCase().endsWith('.internal')) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Internal system accounts cannot receive external reset emails.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    await this.prisma.verificationToken.updateMany({
+      where: { userId: target.id, type: 'PASSWORD_RESET', usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    const reset = generateOpaqueToken(32);
+    await this.prisma.verificationToken.create({
+      data: {
+        userId: target.id,
+        type: 'PASSWORD_RESET',
+        tokenHash: reset.hash,
+        expiresAt: new Date(Date.now() + 60 * 60 * 1000),
+      },
+    });
+
+    const delivery = await this.emailService.sendPasswordResetEmail({
+      to: target.email,
+      name: target.name,
+      resetToken: reset.token,
+    });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.customer.password_reset_sent',
+      resourceType: 'User',
+      resourceId: target.id,
+      metadata: { targetEmail: target.email, sent: delivery.sent, provider: delivery.provider },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    if (!delivery.sent) {
+      throw new AppError(
+        'EMAIL_DELIVERY_FAILED',
+        delivery.message || 'Unable to deliver password reset email right now.',
+        HttpStatus.BAD_GATEWAY,
+      );
+    }
+
+    return { sent: true, email: target.email, messageId: delivery.messageId ?? null };
   }
 
   @Post('customers/:id/impersonate')

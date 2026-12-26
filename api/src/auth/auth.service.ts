@@ -394,6 +394,12 @@ export class AuthService {
     const user = await this.prisma.user.findUnique({ where: { email: normalized } });
     if (!user || user.deletedAt) return { sent: true };
 
+    // Invalidate any previous unused reset tokens for this account
+    await this.prisma.verificationToken.updateMany({
+      where: { userId: user.id, type: 'PASSWORD_RESET', usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
     const reset = generateOpaqueToken(32);
     await this.prisma.verificationToken.create({
       data: {
@@ -404,7 +410,7 @@ export class AuthService {
       },
     });
     if (!this.appConfig.config.isTest) {
-      void this.emailService
+      await this.emailService
         .sendPasswordResetEmail({ to: user.email, name: user.name, resetToken: reset.token })
         .catch(() => {});
     }
@@ -423,9 +429,18 @@ export class AuthService {
     }
     const passwordHash = await hashPassword(newPassword, this.appConfig.config.isTest ? 4 : 12);
     await this.prisma.verificationToken.update({ where: { id: row.id }, data: { usedAt: new Date() } });
+    const existingUser = await this.prisma.user.findUnique({ where: { id: row.userId }, select: { emailVerifiedAt: true, status: true } });
     const updatedUser = await this.prisma.user.update({
       where: { id: row.userId },
-      data: { passwordHash, failedLoginCount: 0, lockedUntil: null },
+      data: {
+        passwordHash,
+        failedLoginCount: 0,
+        lockedUntil: null,
+        // Completing an emailed password reset also proves email ownership
+        ...(existingUser && !existingUser.emailVerifiedAt
+          ? { emailVerifiedAt: new Date(), status: existingUser.status === 'PENDING_VERIFICATION' ? 'ACTIVE' : existingUser.status }
+          : {}),
+      },
     });
     // Revoke all active sessions on password reset
     await this.prisma.session.updateMany({ where: { userId: row.userId, revokedAt: null }, data: { revokedAt: new Date() } });
