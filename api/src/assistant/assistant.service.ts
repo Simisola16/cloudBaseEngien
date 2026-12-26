@@ -1,8 +1,10 @@
 import { Injectable, HttpStatus } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { verifyAccessToken } from '@cloudbase/auth';
 import {
   ASSISTANT_STARTER_PROMPTS,
   BUILTIN_TRAINING_DOCS,
+  ORBITO_NAME,
   formatUsd,
   queryTrainedKnowledge,
   type AssistantDoc,
@@ -10,19 +12,89 @@ import {
 } from '@cloudbase/shared';
 import { sanitizePlainText } from '@cloudbase/security';
 import { PrismaService } from '../common/prisma.service';
-import { ProviderRuntimeService } from '../common/provider-runtime.service';
+import { AppConfigService } from '../common/config.service';
 import { AuditService } from '../audit/audit.service';
+import { EmailService } from '../notifications/email.service';
+import { NotificationsService } from '../notifications/notifications.service';
 import { AppError } from '../common/errors';
 
 const CUSTOM_TRAINING_SETTING_KEY = 'assistant.custom_training_docs';
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 
 @Injectable()
 export class AssistantService {
   constructor(
     private readonly prisma: PrismaService,
-    private readonly runtime: ProviderRuntimeService,
+    private readonly appConfig: AppConfigService,
     private readonly audit: AuditService,
+    private readonly emailService: EmailService,
+    private readonly notifications: NotificationsService,
   ) {}
+
+  private async resolveOptionalUser(authHeader?: string, orgHeader?: string) {
+    if (!authHeader?.startsWith('Bearer ')) return null;
+    try {
+      const payload = verifyAccessToken(authHeader.slice(7).trim(), this.appConfig.config.authSecret);
+      const user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, email: true, name: true, deletedAt: true },
+      });
+      if (!user || user.deletedAt) return null;
+      let organizationId: string | null = null;
+      let organizationName: string | null = null;
+      if (orgHeader) {
+        const mem = await this.prisma.organizationMember.findUnique({
+          where: { organizationId_userId: { organizationId: orgHeader, userId: user.id } },
+          include: { organization: { select: { id: true, name: true, deletedAt: true } } },
+        });
+        if (mem && !mem.organization.deletedAt) {
+          organizationId = mem.organization.id;
+          organizationName = mem.organization.name;
+        }
+      }
+      if (!organizationId) {
+        const first = await this.prisma.organizationMember.findFirst({
+          where: { userId: user.id, organization: { deletedAt: null } },
+          include: { organization: { select: { id: true, name: true } } },
+          orderBy: { createdAt: 'asc' },
+        });
+        if (first) {
+          organizationId = first.organization.id;
+          organizationName = first.organization.name;
+        }
+      }
+      return { userId: user.id, email: user.email, name: user.name, organizationId, organizationName };
+    } catch {
+      return null;
+    }
+  }
+
+  private async notifyAdminsInApp(input: {
+    type: string;
+    title: string;
+    body: string;
+    metadata: Record<string, unknown>;
+  }) {
+    const admins = await this.prisma.user.findMany({
+      where: { role: { in: ['SUPER_ADMIN', 'PLATFORM_ADMIN', 'SUPPORT_AGENT'] }, deletedAt: null },
+      select: { id: true },
+      take: 20,
+    });
+    await Promise.all(
+      admins.map((a) =>
+        this.notifications
+          .create({
+            userId: a.id,
+            type: input.type,
+            title: input.title,
+            body: input.body,
+            metadata: input.metadata,
+            sendEmail: false,
+          })
+          .catch(() => {}),
+      ),
+    );
+  }
 
   async getCustomDocs(): Promise<AssistantDoc[]> {
     try {
@@ -45,7 +117,7 @@ export class AssistantService {
       create: {
         key: CUSTOM_TRAINING_SETTING_KEY,
         value: docs as never,
-        description: 'Custom admin-trained Q&A knowledge documents for the Database Orbit AI Assistant.',
+        description: `Custom admin-trained Q&A knowledge documents for ${ORBITO_NAME} (Database Orbit AI).`,
         updatedById,
       },
     });
@@ -54,6 +126,7 @@ export class AssistantService {
   async listKnowledge() {
     const custom = await this.getCustomDocs();
     return {
+      assistantName: ORBITO_NAME,
       stats: {
         builtInCount: BUILTIN_TRAINING_DOCS.length,
         customCount: custom.length,
@@ -85,7 +158,11 @@ export class AssistantService {
     const title = sanitizePlainText(input.title ?? '', 140);
     const answer = sanitizePlainText(input.answer ?? '', 4000);
     if (title.length < 3 || answer.length < 10) {
-      throw new AppError('VALIDATION_FAILED', 'Training title (min 3 chars) and answer (min 10 chars) are required.', HttpStatus.BAD_REQUEST);
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Training title (min 3 chars) and answer (min 10 chars) are required.',
+        HttpStatus.BAD_REQUEST,
+      );
     }
 
     const custom = await this.getCustomDocs();
@@ -106,7 +183,7 @@ export class AssistantService {
       sources:
         input.sourceHref && input.sourceHref.startsWith('/')
           ? [{ title: sanitizePlainText(input.sourceTitle || title, 80), href: input.sourceHref }]
-          : [{ title: 'Documentation', href: '/docs' }],
+          : [{ title: 'Cloud VPS Plans', href: '/vps' }],
       followUps: ASSISTANT_STARTER_PROMPTS.slice(0, 2),
       isCustom: true,
     };
@@ -142,59 +219,211 @@ export class AssistantService {
     const q = query.toLowerCase();
     const notes: string[] = [];
 
-    if (/price|pricing|cost|plan|usd/.test(q)) {
+    if (/vps|server|price|pricing|cost|plan|package|tier|cpu|ram|ssd|windows|linux|usd|buy|order/.test(q)) {
       try {
-        const plans = await this.prisma.subscriptionPlan.findMany({
+        const vpsPlans = await this.prisma.vpsPlan.findMany({
           where: { isActive: true, isPublic: true },
-          orderBy: { sortOrder: 'asc' },
+          orderBy: [{ sortOrder: 'asc' }, { monthlyPriceCents: 'asc' }],
         });
-        if (plans.length > 0) {
-          const summary = plans
-            .map((p) => `${p.name}: ${p.monthlyPriceCents !== null ? `${formatUsd(p.monthlyPriceCents, { showCents: false })}/mo` : 'Custom'}`)
-            .join(' · ');
-          notes.push(`_Live control-plane catalogue:_ ${summary}.`);
+        if (vpsPlans.length > 0) {
+          const lines = vpsPlans.map((p) => {
+            const ramGb = Math.round((p.ramMb / 1024) * 10) / 10;
+            const linuxPrice = `${formatUsd(p.monthlyPriceCents, { showCents: false })}/mo`;
+            const winNote =
+              p.windowsMonthlyPriceCents != null && p.windowsMonthlyPriceCents !== p.monthlyPriceCents
+                ? ` (Windows ${formatUsd(p.windowsMonthlyPriceCents, { showCents: false })}/mo)`
+                : '';
+            return `- **${p.name}** — **${linuxPrice}**${winNote} · ${p.vcpu} vCPU · ${ramGb} GB RAM · ${p.diskGb.toLocaleString('en-US')} GB SSD`;
+          });
+          notes.push(`_Live Cloud VPS plans currently available on Database Orbit:_\n${lines.join('\n')}`);
         }
       } catch {
         // Ignore if DB unavailable
       }
     }
 
-    if (/provider|atlas|mongo|supabase|rds|r2|available|status|configure/.test(q)) {
-      try {
-        const providers = await this.prisma.provider.findMany({ orderBy: { name: 'asc' } });
-        if (providers.length > 0) {
-          const states = await Promise.all(
-            providers.map(async (p) => `${p.name} (${(await this.runtime.computeAvailability(p)).replace(/_/g, ' ')})`),
-          );
-          notes.push(`_Live provider readiness:_ ${states.join(' · ')}.`);
-        }
-      } catch {
-        // Ignore if DB unavailable
-      }
-    }
-
-    return notes.length > 0 ? notes.join('\n') : undefined;
+    return notes.length > 0 ? notes.join('\n\n') : undefined;
   }
 
-  async chat(message: string): Promise<AssistantReply> {
+  async chat(
+    message: string,
+    opts?: { authHeader?: string; orgHeader?: string; isAuthenticated?: boolean },
+  ): Promise<AssistantReply> {
     const clean = sanitizePlainText(message ?? '', 1200);
     if (!clean) {
       throw new AppError('VALIDATION_FAILED', 'Please enter a message.', HttpStatus.BAD_REQUEST);
     }
 
-    const [customDocs, liveNote] = await Promise.all([
+    const [resolvedUser, customDocs, liveNote] = await Promise.all([
+      this.resolveOptionalUser(opts?.authHeader, opts?.orgHeader),
       this.getCustomDocs(),
       this.buildLiveContextNote(clean),
     ]);
 
-    const ragResult = queryTrainedKnowledge(clean, customDocs, liveNote);
+    const isAuthenticated = Boolean(resolvedUser) || Boolean(opts?.isAuthenticated);
+    const ragResult = queryTrainedKnowledge(clean, customDocs, liveNote, { isAuthenticated });
     return {
       ...ragResult,
       mode: 'trained-rag',
     };
   }
 
+  async requestHumanHandoff(
+    input: {
+      email?: string;
+      name?: string;
+      message?: string;
+      transcript?: Array<{ role: string; text: string }>;
+    },
+    opts?: { authHeader?: string; orgHeader?: string },
+  ) {
+    const authed = await this.resolveOptionalUser(opts?.authHeader, opts?.orgHeader);
+    const cleanMessage = sanitizePlainText(input?.message ?? '', 3000);
+    const transcriptSummary = Array.isArray(input?.transcript)
+      ? input.transcript
+          .slice(-8)
+          .map((m) => `${m.role === 'user' ? 'Visitor' : ORBITO_NAME}: ${sanitizePlainText(String(m.text ?? ''), 400)}`)
+          .join('\n')
+      : '';
+
+    const fullBody = [
+      cleanMessage || 'Requested live human assistance via Orbito AI.',
+      transcriptSummary ? `\n--- Recent Orbito Conversation ---\n${transcriptSummary}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n')
+      .slice(0, 5800);
+
+    // Authenticated customer: open a real priority support ticket tied to their workspace
+    if (authed && authed.organizationId) {
+      const subject = sanitizePlainText(
+        cleanMessage ? `Orbito Handoff: ${cleanMessage.slice(0, 80)}` : 'Live Human Support Request (via Orbito)',
+        180,
+      );
+      const ticketCategory = /billing|invoice|refund|payment|card|charge|price/i.test(cleanMessage)
+        ? 'BILLING'
+        : 'TECHNICAL';
+      const ticket = await this.prisma.supportTicket.create({
+        data: {
+          organizationId: authed.organizationId,
+          createdById: authed.userId,
+          subject,
+          category: ticketCategory,
+          priority: 'NORMAL',
+          status: 'OPEN',
+        },
+      });
+      await this.prisma.supportMessage.create({
+        data: {
+          ticketId: ticket.id,
+          authorId: authed.userId,
+          body: fullBody,
+          isInternal: false,
+          attachments: [] as never,
+        },
+      });
+
+      void this.emailService
+        .sendSupportTicketCreatedEmail({
+          to: authed.email,
+          name: authed.name || 'Customer',
+          ticketId: ticket.id,
+          subject: ticket.subject,
+          category: ticketCategory,
+          priority: 'NORMAL',
+        })
+        .catch(() => {});
+
+      void this.emailService
+        .sendAdminClientTicketAlertEmail({
+          isReply: false,
+          ticketId: ticket.id,
+          subject: ticket.subject,
+          category: ticketCategory,
+          priority: 'NORMAL',
+          clientName: authed.name || 'Customer',
+          clientEmail: authed.email,
+          organizationName: authed.organizationName ?? undefined,
+          message: fullBody,
+        })
+        .catch(() => {});
+
+      void this.notifyAdminsInApp({
+        type: 'admin.ticket.created',
+        title: `Orbito human handoff: ${authed.name || authed.email}`,
+        body: cleanMessage ? cleanMessage.slice(0, 180) : 'Customer requested a human specialist via Orbito.',
+        metadata: { ticketId: ticket.id, href: `/admin/support?ticket=${encodeURIComponent(ticket.id)}` },
+      }).catch(() => {});
+
+      return {
+        received: true,
+        kind: 'ticket' as const,
+        email: authed.email,
+        ticketId: ticket.id,
+      };
+    }
+
+    // Guest without an account: require a valid active email address
+    const cleanEmail = String(input?.email ?? '').trim().toLowerCase();
+    if (!EMAIL_RE.test(cleanEmail)) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Please enter a valid active email address so our human support team can reply to you directly.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const cleanName =
+      sanitizePlainText(input?.name ?? '', 100) ||
+      cleanEmail.split('@')[0].replace(/[._-]+/g, ' ').trim().slice(0, 60) ||
+      'Website Visitor';
+
+    const lead = await this.prisma.contactSalesLead.create({
+      data: {
+        name: cleanName,
+        email: cleanEmail,
+        company: 'Orbito Live Support Request',
+        teamSize: 'Guest Visitor',
+        message: fullBody.slice(0, 4000),
+      },
+    });
+
+    void this.emailService
+      .sendContactSalesConfirmationEmail({
+        to: cleanEmail,
+        name: cleanName,
+        company: 'Database Orbit Support',
+      })
+      .catch(() => {});
+
+    void this.emailService
+      .sendAdminClientInquiryAlertEmail({
+        clientName: cleanName,
+        clientEmail: cleanEmail,
+        company: 'Orbito Live Support Request (No Account Yet)',
+        teamSize: 'Guest Visitor',
+        message: fullBody.slice(0, 4000),
+      })
+      .catch(() => {});
+
+    void this.notifyAdminsInApp({
+      type: 'admin.lead.created',
+      title: `Human support request from ${cleanEmail}`,
+      body: cleanMessage
+        ? `${cleanName} (${cleanEmail}): ${cleanMessage.slice(0, 180)}`
+        : `${cleanName} (${cleanEmail}) requested a human specialist via Orbito.`,
+      metadata: { leadId: lead.id, href: `/admin/support?tab=leads&lead=${encodeURIComponent(lead.id)}` },
+    }).catch(() => {});
+
+    return {
+      received: true,
+      kind: 'guest_email' as const,
+      email: cleanEmail,
+      leadId: lead.id,
+    };
+  }
+
   getSuggestions() {
-    return { suggestions: ASSISTANT_STARTER_PROMPTS };
+    return { assistantName: ORBITO_NAME, suggestions: ASSISTANT_STARTER_PROMPTS };
   }
 }

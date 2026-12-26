@@ -1,8 +1,8 @@
 /**
- * Trained Database Orbit Infrastructure Assistant knowledge corpus & BM25/synonym
- * retrieval engine. Shared between backend/api (augmented with live DB pricing,
- * provider status, custom admin training docs & optional LLM) and frontend/web
- * (for immediate offline-safe fallback when the API server is not yet started).
+ * Orbito — Database Orbit AI knowledge corpus & BM25/synonym retrieval engine.
+ * Shared between backend/api (augmented with live DB VPS/plan pricing, custom admin
+ * training docs, and human support handoff) and frontend/web (for instant offline-safe
+ * fallback). 100% white-labeled as Database Orbit — never mentions upstream vendors.
  */
 
 export interface AssistantDoc {
@@ -17,6 +17,8 @@ export interface AssistantDoc {
   isCustom?: boolean;
 }
 
+export type AssistantAction = 'REQUEST_HUMAN_EMAIL' | 'REQUEST_HUMAN_TICKET';
+
 export interface AssistantReply {
   reply: string;
   confidence: number;
@@ -25,255 +27,705 @@ export interface AssistantReply {
   suggestedFollowUps: string[];
   codeSnippet?: { label: string; language: string; code: string };
   matchedTopics: string[];
+  /** Signals the chat widget to render an inline human-support escalation card. */
+  action?: AssistantAction;
 }
 
+export const ORBITO_NAME = 'Orbito';
+
 export const ASSISTANT_STARTER_PROMPTS = [
-  'Which database engines does Database Orbit support?',
-  'Show Database Orbit USD pricing plans and quotas',
-  'How do I deploy a PostgreSQL database via REST API?',
-  'How do I connect my app to a Database Orbit database?',
-  'How are backups and restores handled?',
-  'How are database credentials and API keys secured?',
+  'Show Cloud VPS plans & USD pricing',
+  'Which Linux & Windows OS options are available?',
+  'How do I connect to my VPS via SSH or Windows RDP?',
+  'How do card billing, auto-renewal & invoices work?',
+  'How do I secure my account with Google Authenticator?',
+  'I want to talk to a human',
 ];
+
+const HUMAN_ESCALATION_RE =
+  /\b(human|real\s+person|actual\s+person|live\s+(agent|chat|support|person|rep|representative|human)|talk\s+(to|with)\s+(a\s+|an\s+|your\s+)?(human|someone|person|agent|support|admin|rep|representative|staff|team|sales|engineer)|speak\s+(to|with)\s+(a\s+|an\s+|your\s+)?(human|someone|person|agent|support|admin|rep|representative|staff|team|sales|engineer)|connect\s+(me\s+)?(to|with)\s+(a\s+|an\s+|your\s+)?(human|agent|support|someone|person|admin|team|engineer)|customer\s+(service|care|support|rep|representative)|contact\s+(a\s+)?(human|support|admin|team)|need\s+(a\s+)?(human|real\s+person|live\s+agent)|want\s+(a\s+)?(human|real\s+person|live\s+agent)|get\s+(me\s+)?(a\s+)?human|support\s+agent|human\s+support|representative|escalate|chat\s+with\s+(a\s+)?(human|someone|support))\b/i;
+
+export function isHumanSupportRequest(query: string): boolean {
+  return HUMAN_ESCALATION_RE.test(query.trim());
+}
 
 export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
   {
-    id: 'overview-control-plane',
-    category: 'Architecture',
-    title: 'Database Orbit Cloud Platform Overview',
-    keywords: ['database orbit', 'orbit', 'cloudbase', 'what is', 'architecture', 'control plane', 'data plane', 'overview', 'how does it work', 'engines'],
+    id: 'orbito-identity',
+    category: 'About',
+    title: 'Meet Orbito — Database Orbit AI',
+    keywords: [
+      'orbito',
+      'who are you',
+      'what is your name',
+      'your name',
+      'ai assistant',
+      'bot',
+      'who is orbito',
+      'what can you do',
+      'help me',
+    ],
     answer:
-      'Database Orbit is a fully managed Database-as-a-Service (DBaaS) platform powered by **Database Orbit Cloud**. Launch isolated **PostgreSQL 16**, **MySQL 8.0**, and **MongoDB 7** database instances in seconds with dedicated persistent storage, per-tier CPU & RAM allocations, live resource telemetry, compressed backups/restores, scoped API keys, RBAC workspaces, MFA security, and transparent USD billing.',
+      'I am **Orbito**, the official AI assistant for **Database Orbit** (`databaseorbit.com`).\n\n' +
+      'I can answer any question about Database Orbit, including:\n' +
+      '- **Cloud VPS Hosting** — Linux & Windows Server plans (`$22–$87/mo`), CPU/RAM/SSD specs, OS choices, and 8 global regions\n' +
+      '- **Deployment & Access** — Ordering a server, SSH & Windows RDP login, encrypted credentials, power controls, and OS reinstalls\n' +
+      '- **Billing & Payments** — Embedded USD card checkout, saved payment methods, automatic renewals, PDF invoices, and custom enterprise plans\n' +
+      '- **Security & Account** — Sign-up, Google Authenticator MFA, team workspaces, API keys, and managed databases\n' +
+      '- **Human Support** — Just ask to **talk to a human** anytime and I will connect you directly with our team.',
     sources: [
-      { title: 'Docs: Introduction', href: '/docs/introduction' },
+      { title: 'Cloud VPS Hosting', href: '/vps' },
+      { title: 'Pricing', href: '/pricing' },
+    ],
+    followUps: [
+      'Show Cloud VPS plans & USD pricing',
+      'How do I deploy a Cloud VPS?',
+      'I want to talk to a human',
+    ],
+  },
+  {
+    id: 'overview-platform',
+    category: 'Platform',
+    title: 'What Is Database Orbit?',
+    keywords: [
+      'database orbit',
+      'orbit',
+      'what is database orbit',
+      'about database orbit',
+      'platform',
+      'overview',
+      'how does it work',
+      'services',
+      'offer',
+      'sell',
+      'products',
+    ],
+    answer:
+      '**Database Orbit** (`databaseorbit.com`) is a cloud infrastructure platform offering **automated Linux & Windows Cloud VPS servers** alongside managed cloud infrastructure, transparent USD billing, instant PDF invoicing, team workspaces with RBAC, and Google Authenticator MFA security.\n\n' +
+      'Every Cloud VPS ships with dedicated vCPU cores, high-speed SSD storage, a dedicated IPv4 address, full root (Linux SSH) or Administrator (Windows RDP) access, and instant self-service controls directly in your dashboard.',
+    sources: [
+      { title: 'Cloud VPS Plans', href: '/vps' },
       { title: 'About Database Orbit', href: '/about' },
+      { title: 'Documentation', href: '/docs/introduction' },
     ],
-    followUps: ['Which database engines does Database Orbit support?', 'Show Database Orbit USD pricing plans and quotas'],
+    followUps: [
+      'Show Cloud VPS plans & USD pricing',
+      'Which Linux & Windows OS options are available?',
+      'What data center regions are available?',
+    ],
   },
   {
-    id: 'supported-engines',
-    category: 'Engines',
-    title: 'Supported Database Engines (PostgreSQL, MySQL & MongoDB)',
-    keywords: ['compare', 'comparison', 'difference', 'which engine', 'which database', 'mongodb', 'postgres', 'postgresql', 'mysql', 'choose', 'best', 'orbit-cloud'],
+    id: 'vps-pricing-plans',
+    category: 'Cloud VPS',
+    title: 'Cloud VPS Plans & USD Pricing',
+    keywords: [
+      'vps',
+      'price',
+      'pricing',
+      'cost',
+      'plan',
+      'plans',
+      'package',
+      'packages',
+      'tier',
+      'tiers',
+      'how much',
+      'cheapest',
+      'affordable',
+      'cloud core',
+      'cloud pro',
+      'cloud ultra',
+      '22',
+      '60',
+      '72',
+      '80',
+      '87',
+      'cpu',
+      'cores',
+      'ram',
+      'ssd',
+      'storage',
+      'bandwidth',
+      'mbps',
+      'specs',
+      'specifications',
+      'usd',
+    ],
     answer:
-      'Choose the database engine that best fits your application on **Database Orbit Cloud (`orbit-cloud`)**:\n\n' +
-      '- **PostgreSQL 16 (`POSTGRESQL`)**: Relational SQL database ideal for SaaS apps, analytics, JSONB workloads, and transactional integrity. Includes user management, password rotation, live telemetry, and compressed `pg_dump` backups.\n' +
-      '- **MySQL 8.0 (`MYSQL`)**: High-performance relational database for web applications, e-commerce, and CMS workloads. Includes dedicated ports, live telemetry, and `mysqldump` backups.\n' +
-      '- **MongoDB 7 (`MONGODB`)**: Flexible NoSQL document database for rapid iteration, catalogs, and event data. Includes database users, live telemetry, and compressed `mongodump` archives.',
+      'Database Orbit offers high-performance **Cloud VPS** tiers billed transparently in **USD/month** with dedicated IPv4 and full Linux SSH or Windows RDP access:\n\n' +
+      '- **Cloud Core 4 — $22/mo**: 4 CPU Cores · 8 GB RAM · 80 GB SSD · 200 Mbps Unmetered\n' +
+      '- **Cloud Core 14 — $60/mo**: 14 CPU Cores · 14 GB RAM · 1,200 GB SSD · 300 Mbps Unmetered\n' +
+      '- **Cloud Core 16 — $72/mo**: 16 CPU Cores · 40 GB RAM · 1,200 GB SSD · 500 Mbps Unmetered\n' +
+      '- **Cloud Pro 16 — $80/mo**: 16 CPU Cores · 60 GB RAM · 1,800 GB SSD · 750 Mbps Unmetered\n' +
+      '- **Cloud Ultra 16 — $87/mo**: 16 CPU Cores · 64 GB RAM · 1,800 GB SSD · 900 Mbps Unmetered\n\n' +
+      'Need custom hardware specs or a tailored monthly quote? Click **Contact Sales** or ask me to connect you with a human specialist.',
     sources: [
-      { title: 'Product Catalogue', href: '/products' },
-      { title: 'Developer Resources', href: '/resources' },
+      { title: 'Cloud VPS Catalogue', href: '/vps' },
+      { title: 'Deploy a VPS', href: '/dashboard/vps/new' },
+      { title: 'Pricing Overview', href: '/pricing' },
     ],
-    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'Show Database Orbit USD pricing plans and quotas'],
+    followUps: [
+      'Which Linux & Windows OS options are available?',
+      'What data center regions are available?',
+      'How do I deploy a Cloud VPS?',
+    ],
   },
   {
-    id: 'mongodb-engine',
-    category: 'Engines',
-    title: 'Database Orbit Managed MongoDB 7',
-    keywords: ['mongo', 'mongodb', 'cluster', 'nosql', 'document', 'mongosh'],
+    id: 'vps-operating-systems',
+    category: 'Cloud VPS',
+    title: 'Supported Operating Systems (Linux & Windows Server)',
+    keywords: [
+      'os',
+      'operating system',
+      'operating systems',
+      'linux',
+      'windows',
+      'windows server',
+      'windows 2022',
+      'windows 2025',
+      'ubuntu',
+      'ubuntu 24',
+      'ubuntu 22',
+      'debian',
+      'rocky',
+      'almalinux',
+      'alma',
+      'rdp',
+      'remote desktop',
+      'distro',
+      'image',
+    ],
     answer:
-      'Database Orbit provisions isolated **MongoDB 7** instances on Database Orbit Cloud with dedicated persistent volumes, CPU/RAM quotas, and per-instance ports.\n\nSupported operations include deployment creation, compute resizing, database user management and password rotation, live resource metrics, and on-demand compressed `mongodump` backups and in-place restores.',
+      'Every Database Orbit Cloud VPS supports both **Linux** and **licensed Windows Server** out of the box:\n\n' +
+      '**Linux Distributions (Full Root SSH):**\n' +
+      '- **Ubuntu 24.04 LTS x64** (recommended for web apps, Docker & APIs)\n' +
+      '- **Ubuntu 22.04 LTS x64**\n' +
+      '- **Debian 12 x64 (Bookworm)**\n' +
+      '- **Rocky Linux 9 x64**\n' +
+      '- **AlmaLinux 9 x64**\n\n' +
+      '**Windows Server (Full Administrator RDP):**\n' +
+      '- **Windows Server 2022 Standard x64**\n' +
+      '- **Windows Server 2025 Standard x64**\n\n' +
+      'You can also trigger a fresh **OS Reinstall** anytime directly from your server control panel in `/dashboard/vps`.',
+    sources: [
+      { title: 'Cloud VPS Options', href: '/vps' },
+      { title: 'Deploy New VPS', href: '/dashboard/vps/new' },
+    ],
+    followUps: [
+      'How do I connect to my VPS via SSH or Windows RDP?',
+      'Show Cloud VPS plans & USD pricing',
+    ],
+  },
+  {
+    id: 'vps-regions',
+    category: 'Cloud VPS',
+    title: 'Global Data Center Regions & Locations',
+    keywords: [
+      'region',
+      'regions',
+      'location',
+      'locations',
+      'country',
+      'countries',
+      'datacenter',
+      'data center',
+      'where',
+      'usa',
+      'us',
+      'united states',
+      'europe',
+      'eu',
+      'germany',
+      'uk',
+      'london',
+      'singapore',
+      'asia',
+      'tokyo',
+      'japan',
+      'australia',
+      'sydney',
+      'latency',
+    ],
+    answer:
+      'You can deploy your Database Orbit Cloud VPS across **8 global regions** for low latency wherever your users are:\n\n' +
+      '- **Europe:** European Union (Germany) · United Kingdom (London)\n' +
+      '- **North America:** United States (East) · United States (Central) · United States (West)\n' +
+      '- **Asia-Pacific:** Singapore · Tokyo, Japan · Sydney, Australia\n\n' +
+      'Simply pick your preferred region during checkout in `/dashboard/vps/new`.',
+    sources: [
+      { title: 'Explore VPS Regions', href: '/vps' },
+      { title: 'Deploy New VPS', href: '/dashboard/vps/new' },
+    ],
+    followUps: [
+      'Show Cloud VPS plans & USD pricing',
+      'How fast is a Cloud VPS deployed after payment?',
+    ],
+  },
+  {
+    id: 'vps-how-to-deploy',
+    category: 'Cloud VPS',
+    title: 'How to Order & Deploy a Cloud VPS',
+    keywords: [
+      'deploy',
+      'order',
+      'buy',
+      'purchase',
+      'get started',
+      'start',
+      'how to buy',
+      'how to order',
+      'how fast',
+      'how long',
+      'provisioning',
+      'instant',
+      'setup',
+      'launch',
+    ],
+    answer:
+      'Launching a dedicated Cloud VPS on Database Orbit takes just 4 quick steps:\n\n' +
+      '1. **Create or Sign In to Your Account** at `/auth/sign-up` (takes under a minute).\n' +
+      '2. **Choose Your Configuration** at `/dashboard/vps/new` — pick your VPS tier, Linux or Windows OS, global region, and server label.\n' +
+      '3. **Complete Secure USD Card Payment** — pay with your credit/debit card or saved payment method. Your PDF invoice is emailed immediately.\n' +
+      '4. **Automatic Provisioning** — your dedicated server deploys automatically (typically **1–5 minutes for Linux** and **5–15 minutes for Windows Server**). As soon as it is `ACTIVE`, you receive an email and in-app notification with your dedicated IPv4 and encrypted login credentials.',
+    sources: [
+      { title: 'Deploy a Cloud VPS', href: '/dashboard/vps/new' },
+      { title: 'Create Account', href: '/auth/sign-up' },
+    ],
+    followUps: [
+      'How do I connect to my VPS via SSH or Windows RDP?',
+      'How do card billing, auto-renewal & invoices work?',
+    ],
+  },
+  {
+    id: 'vps-connect-ssh-rdp',
+    category: 'Cloud VPS',
+    title: 'Connecting to Your VPS (Linux SSH & Windows RDP)',
+    keywords: [
+      'connect',
+      'ssh',
+      'rdp',
+      'remote desktop',
+      'login',
+      'log in',
+      'credentials',
+      'password',
+      'root',
+      'administrator',
+      'ip',
+      'ip address',
+      'ipv4',
+      'port',
+      '22',
+      '3389',
+      'putty',
+      'terminal',
+      'reveal',
+    ],
+    answer:
+      'Once your server status turns **Running (`ACTIVE`)** in `/dashboard/vps`, click your server and press **Reveal Credentials** to view your AES-256-GCM encrypted password:\n\n' +
+      '- **Linux Servers (SSH on Port `22`):** Open Terminal, PowerShell, or PuTTY and run `ssh root@<YOUR_SERVER_IP>`, then enter your revealed password.\n' +
+      '- **Windows Server (RDP on Port `3389`):** Open **Remote Desktop Connection** (`mstsc` on Windows or Windows App on macOS), enter `<YOUR_SERVER_IP>:3389`, sign in with username `admin` (or `Administrator` as shown in your credentials panel), and paste your revealed password.\n\n' +
+      'For best security, we recommend changing your server password after your first login.',
     codeSnippet: {
-      label: 'Provision MongoDB 7 Deployment (cURL)',
+      label: 'Connect to Linux VPS via SSH',
       language: 'bash',
-      code: `curl -X POST https://api.databaseorbit.com/v1/databases \\
-  -H "Content-Type: application/json" \\
-  -H "X-API-Key: $DATABASEORBIT_API_KEY" \\
-  -H "Idempotency-Key: deploy-orders-01" \\
-  -d '{"provider":"orbit-cloud","engine":"MONGODB","name":"orders-prod","region":"us-central","plan":"growth"}'`,
+      code: 'ssh root@YOUR_SERVER_IP',
     },
     sources: [
-      { title: 'Database Orbit MongoDB', href: '/products/mongodb' },
-      { title: 'Docs: MongoDB Guide', href: '/docs/mongodb-integration' },
+      { title: 'My Cloud VPS Servers', href: '/dashboard/vps' },
     ],
-    followUps: ['How do I connect my app to a Database Orbit database?', 'How are backups and restores handled?'],
+    followUps: [
+      'How do power controls and OS reinstalls work?',
+      'How do I secure my account with Google Authenticator?',
+    ],
   },
   {
-    id: 'postgresql-mysql-engine',
-    category: 'Engines',
-    title: 'Database Orbit Managed PostgreSQL 16 & MySQL 8.0',
-    keywords: ['postgres', 'postgresql', 'mysql', 'sql', 'relational', 'psql'],
-    answer:
-      'Database Orbit provisions dedicated **PostgreSQL 16** and **MySQL 8.0** instances on Database Orbit Cloud with isolated persistent storage volumes, automatic port allocation, and readiness verification before marking instances `ACTIVE`.\n\nCreate additional database users, rotate passwords, monitor live CPU/RAM/disk usage, and trigger compressed snapshots directly from the console or REST API.',
-    codeSnippet: {
-      label: 'Provision PostgreSQL 16 Deployment',
-      language: 'typescript',
-      code: `const res = await fetch("https://api.databaseorbit.com/v1/databases", {
-  method: "POST",
-  headers: {
-    "Content-Type": "application/json",
-    "X-API-Key": process.env.DATABASEORBIT_API_KEY!,
-    "Idempotency-Key": "pg-core-01",
-  },
-  body: JSON.stringify({
-    provider: "orbit-cloud",
-    engine: "POSTGRESQL",
-    name: "core-postgres",
-    region: "us-central",
-    plan: "growth",
-  }),
-});`,
-    },
-    sources: [
-      { title: 'Database Orbit PostgreSQL', href: '/products/postgresql' },
-      { title: 'Docs: PostgreSQL Guide', href: '/docs/postgresql-integration' },
+    id: 'vps-power-controls',
+    category: 'Cloud VPS',
+    title: 'VPS Power Controls, OS Reinstall & Cancellation',
+    keywords: [
+      'power',
+      'start',
+      'stop',
+      'reboot',
+      'restart',
+      'shutdown',
+      'reinstall',
+      'reset os',
+      'wipe',
+      'format',
+      'cancel',
+      'terminate',
+      'delete server',
+      'destroy',
+      'suspend',
+      'resume',
     ],
-    followUps: ['Which database engines does Database Orbit support?', 'How do I connect my app to a Database Orbit database?'],
+    answer:
+      'You have full self-service lifecycle controls inside `/dashboard/vps` for every server you own:\n\n' +
+      '- **Start / Stop / Reboot:** Power your server on, shut it down, or send a clean reboot signal anytime.\n' +
+      '- **Reinstall OS:** Rebuild your server with a fresh OS installation and automatically generate a brand-new encrypted root/Administrator password.\n' +
+      '- **Cancel or Terminate:** Choose **Cancel at Period End** (keeps your server running until the end of your paid cycle with no future charges) or **Terminate Immediately** to permanently delete the server right away.\n\n' +
+      '_Note: Powered-off (`STOPPED`) servers keep their dedicated IPv4 and SSD storage reserved, so billing continues until canceled._',
+    sources: [
+      { title: 'Manage My VPS Servers', href: '/dashboard/vps' },
+    ],
+    followUps: [
+      'How do card billing, auto-renewal & invoices work?',
+      'I want to talk to a human',
+    ],
   },
   {
-    id: 'pricing-usd',
-    category: 'Pricing & Billing',
-    title: 'Database Orbit USD Pricing Plans & Entitlements',
-    keywords: ['price', 'pricing', 'cost', 'plan', 'plans', 'starter', 'growth', 'professional', 'business', 'enterprise', 'usd', 'monthly', 'annual', 'daily', 'weekly', 'discount', 'overage', 'how much'],
-    answer:
-      'All Database Orbit plans are billed transparently in **USD**:\n\n' +
-      '- **Starter — $29/mo**: 1 database instance, 10 GB storage, 100 GB transfer, daily backups, basic monitoring.\n' +
-      '- **Growth — $99/mo**: Up to 3 instances, 50 GB storage, 500 GB transfer, automated backups, advanced monitoring, team collaboration.\n' +
-      '- **Professional — $249/mo**: Up to 10 instances, 200 GB storage, 2 TB transfer, high-capacity compute, advanced analytics.\n' +
-      '- **Business — $599/mo**: Up to 25 instances, 500 GB storage, 5 TB transfer, dedicated support channel, enhanced backup policies.\n' +
-      '- **Enterprise — Custom**: Custom dedicated infrastructure allocations and tailored agreements.\n\nAnnual billing applies a configurable discount (default 17%). Use the **Interactive USD Workload Estimator** on `/pricing` to model instances, storage and transfer.',
-    sources: [
-      { title: 'Pricing & USD Estimator', href: '/pricing' },
-      { title: 'Contact Sales (Enterprise)', href: '/contact-sales' },
+    id: 'billing-payments-autorenew',
+    category: 'Billing & Payments',
+    title: 'USD Card Billing, Payment Settings, Auto-Renewal & PDF Invoices',
+    keywords: [
+      'billing',
+      'payment',
+      'payments',
+      'pay',
+      'card',
+      'credit card',
+      'debit card',
+      'visa',
+      'mastercard',
+      'verve',
+      'amex',
+      'checkout',
+      'invoice',
+      'invoices',
+      'pdf',
+      'receipt',
+      'auto renew',
+      'auto-renew',
+      'automatic',
+      'recurring',
+      'save card',
+      'payment method',
+      'payment settings',
+      'declined',
+      'failed payment',
+      'dunning',
+      'grace period',
+      'ledger',
     ],
-    followUps: ['How does USD billing, card checkout, and PDF invoicing work?', 'How does usage metering avoid double charging?'],
-  },
-  {
-    id: 'usd-billing',
-    category: 'Pricing & Billing',
-    title: 'USD Billing, Embedded Card Checkout & PDF Invoices',
-    keywords: ['billing', 'payment', 'payments', 'card', 'credit', 'debit', 'checkout', 'invoice', 'invoices', 'pdf', 'receipt', 'email', 'webhook', 'webhooks', 'refund', 'cancel', 'ledger', 'subscription', 'usd'],
     answer:
-      'Database Orbit bills all plans in **USD** using an embedded PCI-DSS compliant card form directly inside `/dashboard/billing` and `/dashboard/payment-settings`. Database Orbit never sees or stores raw card numbers.\n\nEvery charge is verified server-side, recorded in an immutable internal **Billing Ledger**, and immediately generates a downloadable **PDF invoice** accessible from `/dashboard/invoices` and emailed automatically to your billing address.',
+      'All Database Orbit plans and Cloud VPS servers are billed transparently in **USD**:\n\n' +
+      '- **Secure Embedded Card Checkout:** Pay with **Visa, Mastercard, or American Express** (international USD-enabled cards) directly inside Database Orbit. Card details are tokenized securely — Database Orbit never stores raw card numbers or CVV codes.\n' +
+      '- **Saved Cards & Auto-Renewal:** Add or manage your default card anytime in `/dashboard/payment-settings`. Active VPS servers and subscriptions renew automatically on your billing date so your services stay online without interruption.\n' +
+      '- **Instant PDF Invoices:** Every verified payment creates an immutable ledger record, emails your receipt immediately, and provides a downloadable **PDF invoice** in `/dashboard/invoices`.\n' +
+      '- **Payment Retries & Protection:** If a renewal charge fails, we notify you immediately and retry before suspending a server, giving you time to update your card in `/dashboard/payment-settings`.',
     sources: [
-      { title: 'Docs: Webhooks', href: '/docs/webhooks' },
+      { title: 'Payment Settings', href: '/dashboard/payment-settings' },
+      { title: 'Invoices & PDFs', href: '/dashboard/invoices' },
       { title: 'Billing Console', href: '/dashboard/billing' },
     ],
-    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does usage metering avoid double charging?'],
-  },
-  {
-    id: 'usage-metering',
-    category: 'Operations',
-    title: 'Usage Metering, Budgets & Reconciliation',
-    keywords: ['usage', 'meter', 'metering', 'budget', 'alert', 'estimated', 'finalized', 'double charge', 'reconcile', 'margin'],
-    answer:
-      'Database Orbit’s metering engine tracks resource usage with deterministic idempotency keys (`meter:<org>:<resource>:<type>:<hour>`) so retries never double-charge.\n\nEstimated mid-period usage is always displayed separately from finalized invoice charges. Organizations can configure a monthly USD budget and alert threshold (e.g., 80%) in `/dashboard/usage` or via `PUT /v1/usage/budget`.',
-    sources: [
-      { title: 'Docs: Usage & Billing', href: '/docs/usage-and-billing' },
-      { title: 'Usage Dashboard', href: '/dashboard/usage' },
+    followUps: [
+      'What is your refund and cancellation policy?',
+      'Show Cloud VPS plans & USD pricing',
+      'I want to talk to a human',
     ],
-    followUps: ['Show Database Orbit USD pricing plans and quotas', 'How does USD billing, card checkout, and PDF invoicing work?'],
   },
   {
-    id: 'connect-database',
-    category: 'Operations',
-    title: 'Connecting Your Application to a Database Orbit Instance',
-    keywords: ['connect', 'connection', 'uri', 'string', 'driver', 'node', 'python', 'mongosh', 'psql', 'mysql', 'compass', 'password', 'user', 'rotate', 'credentials'],
-    answer:
-      'To connect securely from your application or GUI client:\n\n' +
-      '1. **Open Connect Modal**: Click **Connect** on any `ACTIVE` deployment in `/dashboard/databases`.\n' +
-      '2. **Copy Your Connection URI**: Click **Reveal Password** to view your encrypted admin credentials, or create a dedicated least-privilege database user in the **Database Users** tab (`POST /v1/databases/:id/users`).\n' +
-      '3. **Connect**: Paste the `postgresql://`, `mysql://`, or `mongodb://` URI into Node.js, Python, PHP, `psql`, `mysql`, `mongosh`, TablePlus, DBeaver, or MongoDB Compass.',
-    codeSnippet: {
-      label: 'Fetch Connection Info (Node.js)',
-      language: 'javascript',
-      code: `const { data } = await fetch("https://api.databaseorbit.com/v1/databases/DB_ID/connection", {
-  headers: { "X-API-Key": process.env.DATABASEORBIT_API_KEY }
-}).then(r => r.json());
-// Use data.uri with your secret-managed password`,
-    },
-    sources: [
-      { title: 'Docs: Connection Management', href: '/docs/connection-management' },
-      { title: 'Databases Console', href: '/dashboard/databases' },
+    id: 'account-auth-mfa',
+    category: 'Account & Security',
+    title: 'Account Sign-Up, Password Reset, Teams & Google Authenticator MFA',
+    keywords: [
+      'account',
+      'sign up',
+      'signup',
+      'register',
+      'create account',
+      'sign in',
+      'signin',
+      'forgot password',
+      'reset password',
+      'verify email',
+      'verification',
+      'mfa',
+      '2fa',
+      'two factor',
+      'google authenticator',
+      'authenticator',
+      'totp',
+      'recovery codes',
+      'team',
+      'invite',
+      'member',
+      'organization',
+      'workspace',
+      'rbac',
+      'role',
     ],
-    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'How are database credentials and API keys secured?'],
-  },
-  {
-    id: 'provisioning-engine',
-    category: 'Operations',
-    title: 'Provisioning Engine & Readiness Verification',
-    keywords: ['provision', 'provisioning', 'deploy', 'deployment', 'job', 'queue', 'idempotency', 'state', 'pending', 'queued', 'active', 'reconcile'],
     answer:
-      'Database provisioning is asynchronous, idempotent, and verified end-to-end:\n\n' +
-      '1. `POST /v1/databases` validates account status, active subscription, plan instance limits, and region.\n' +
-      '2. Creates a `DeploymentJob` keyed by `(organizationId, Idempotency-Key)` and returns `202 Accepted` (`QUEUED`).\n' +
-      '3. Database Orbit provisions an isolated container + persistent volume, **pings the database engine until it accepts connections**, marks the deployment `ACTIVE`, and emails you once ready.',
+      'Managing your Database Orbit account and team security:\n\n' +
+      '- **Sign Up & Verification:** Register at `/auth/sign-up` with your name, email, and strong password. Verify your email using the confirmation link sent to your inbox.\n' +
+      '- **Google Authenticator (2FA / MFA):** Open `/dashboard/settings` to scan your QR code in **Google Authenticator** (or any TOTP app) and save your **8 single-use recovery codes**.\n' +
+      '- **Password Reset:** Use `/auth/reset-password` anytime to securely reset a forgotten password via email.\n' +
+      '- **Team Workspaces & RBAC:** Invite teammates in `/dashboard/team` with role-based permissions (`Organization Owner`, `Organization Admin`, `Developer`, `Billing Manager`).',
     sources: [
-      { title: 'Docs: Database Provisioning', href: '/docs/database-provisioning' },
-      { title: 'Monitoring Console', href: '/dashboard/monitoring' },
+      { title: 'Create Account', href: '/auth/sign-up' },
+      { title: 'Security & MFA Settings', href: '/dashboard/settings' },
+      { title: 'Team Management', href: '/dashboard/team' },
     ],
-    followUps: ['How do I deploy a PostgreSQL database via REST API?', 'How do I connect my app to a Database Orbit database?'],
-  },
-  {
-    id: 'backups-dr',
-    category: 'Operations',
-    title: 'Backups, Snapshots & Disaster Recovery',
-    keywords: ['backup', 'backups', 'restore', 'recovery', 'snapshot', 'retention', 'disaster'],
-    answer:
-      'Database Orbit provides on-demand compressed backups and in-place restores across **PostgreSQL**, **MySQL**, and **MongoDB**:\n\n' +
-      '- **Trigger Snapshots**: Run `POST /v1/databases/:id/backups` or click **Create Manual Backup** in the deployment Backups tab.\n' +
-      '- **Verified Completion**: Backups are only marked `COMPLETED` once the compressed archive is verified on disk with its exact byte size.\n' +
-      '- **Protected Restores**: Restores require typing the exact deployment name (`confirmName`) and record a full audit trail.',
-    sources: [
-      { title: 'Backups Console', href: '/dashboard/backups' },
-      { title: 'Developer Resources', href: '/resources' },
+    followUps: [
+      'How does Database Orbit protect my data and credentials?',
+      'How do I deploy a Cloud VPS?',
     ],
-    followUps: ['Which database engines does Database Orbit support?', 'How does the provisioning engine work?'],
   },
   {
-    id: 'security-rbac-mfa',
-    category: 'Security',
-    title: 'Security, AES-256-GCM Encryption, MFA, RBAC & Scoped API Keys',
-    keywords: ['security', 'secure', 'encryption', 'aes', 'mfa', 'totp', 'rbac', 'role', 'roles', 'permission', 'permissions', 'api key', 'api keys', 'secret', 'secrets', 'tenant', 'isolation'],
+    id: 'custom-enterprise-plans',
+    category: 'Pricing & Sales',
+    title: 'Custom Plans, Enterprise Deals & Dedicated Allocations',
+    keywords: [
+      'custom',
+      'custom plan',
+      'enterprise',
+      'quote',
+      'bulk',
+      'resell',
+      'reseller',
+      'sales',
+      'contact sales',
+      'discount',
+      'volume',
+      'dedicated',
+      'high memory',
+      'sla',
+      'negotiate',
+      'special price',
+    ],
     answer:
-      'Database Orbit enforces defense-in-depth across every request:\n\n' +
-      '- **Secret Encryption**: Infrastructure credentials, MFA secrets, and database passwords are encrypted at rest with **AES-256-GCM** using unique 12-byte IVs.\n' +
-      '- **8-Role RBAC & Tenant Isolation**: `CUSTOMER`, `ORGANIZATION_OWNER`, `ORGANIZATION_ADMIN`, `DEVELOPER`, `BILLING_MANAGER`, `SUPPORT_AGENT`, `PLATFORM_ADMIN`, and `SUPER_ADMIN`.\n' +
-      '- **TOTP MFA & Rotating Sessions**: Google Authenticator QR setup + 8 single-use recovery codes + rotating SHA-256 refresh tokens.\n' +
-      '- **Scoped API Keys**: `cb_live_...` keys store only a SHA-256 hash, display the raw secret once at creation, enforce explicit permission scopes, and bind strictly to one organization.',
+      'Need custom CPU/RAM/SSD sizing, multiple Cloud VPS nodes, volume discounts, or a tailored USD price?\n\n' +
+      '- Our team can assign a **Custom Plan** directly to your Database Orbit workspace at an agreed USD rate.\n' +
+      '- Submit your requirements on `/contact-sales`, or simply ask me to **connect you with a human** right now and our sales engineering team will reply directly to your email.',
     sources: [
+      { title: 'Contact Sales', href: '/contact-sales' },
+      { title: 'Enterprise Solutions', href: '/solutions/enterprise' },
+    ],
+    followUps: [
+      'I want to talk to a human',
+      'Show Cloud VPS plans & USD pricing',
+    ],
+  },
+  {
+    id: 'refunds-cancellations',
+    category: 'Billing & Payments',
+    title: 'Cancellations, Billing Disputes & Refund Requests',
+    keywords: [
+      'refund',
+      'refunds',
+      'money back',
+      'chargeback',
+      'dispute',
+      'wrong charge',
+      'double charge',
+      'overcharged',
+      'billing issue',
+      'cancel subscription',
+    ],
+    answer:
+      'You can cancel any active VPS server or subscription directly from your dashboard (`/dashboard/vps` or `/dashboard/billing`) to stop all future renewals immediately.\n\n' +
+      'For **refund requests, duplicate charge reviews, or billing adjustments**, every payment is tracked in our immutable billing ledger so our billing team can verify and resolve issues quickly. Ask me to **talk to a human** to connect directly with our billing specialists.',
+    sources: [
+      { title: 'Billing & Subscriptions', href: '/dashboard/billing' },
+      { title: 'Terms of Service', href: '/legal/terms' },
+    ],
+    followUps: [
+      'I want to talk to a human',
+      'How do card billing, auto-renewal & invoices work?',
+    ],
+  },
+  {
+    id: 'security-encryption-trust',
+    category: 'Account & Security',
+    title: 'Security, AES-256-GCM Encryption & Privacy',
+    keywords: [
+      'security',
+      'secure',
+      'encryption',
+      'aes',
+      'tls',
+      'ssl',
+      'https',
+      'pci',
+      'privacy',
+      'gdpr',
+      'audit',
+      'audit log',
+      'safe',
+      'trust',
+      'protection',
+    ],
+    answer:
+      'Database Orbit enforces enterprise-grade security across every layer:\n\n' +
+      '- **Encryption at Rest & in Transit:** Server passwords, MFA secrets, and sensitive credentials are encrypted with **AES-256-GCM** using unique IVs, and all traffic is protected with strict HTTPS/TLS and HSTS.\n' +
+      '- **PCI-DSS Tokenized Payments:** Raw card numbers and CVVs are never stored on Database Orbit servers.\n' +
+      '- **Tenant Isolation & Audit Logs:** Every workspace is strictly isolated with role-based access control (RBAC), rotating refresh tokens, and full activity audit trails.',
+    sources: [
+      { title: 'Privacy Policy', href: '/legal/privacy' },
       { title: 'Docs: Authentication', href: '/docs/authentication' },
-      { title: 'Docs: API Keys', href: '/docs/api-keys' },
-      { title: 'Account Security Settings', href: '/dashboard/settings' },
     ],
-    followUps: ['How do I connect my app to a Database Orbit database?', 'Show Database Orbit USD pricing plans and quotas'],
+    followUps: [
+      'How do I secure my account with Google Authenticator?',
+      'How do I connect to my VPS via SSH or Windows RDP?',
+    ],
   },
   {
-    id: 'error-troubleshooting',
-    category: 'Troubleshooting',
-    title: 'Troubleshooting Common API Error Codes',
-    keywords: ['error', 'errors', '400', '401', '402', '403', '409', '429', 'unconfigured', 'awaiting credentials', 'limit', 'quota', 'failed', 'fix', 'troubleshoot'],
-    answer:
-      'Every error response includes `{ error: { code, message }, meta: { requestId } }`:\n\n' +
-      '- **`402 PAYMENT_REQUIRED` / `PLAN_LIMIT_REACHED`**: Activate a subscription in `/dashboard/billing` or upgrade your plan to increase instance limits.\n' +
-      '- **`403 FORBIDDEN`**: Your role or API key scopes lack the required permission, or you attempted cross-organization access.\n' +
-      '- **`409 PROVIDER_UNCONFIGURED`**: Infrastructure node credentials have not yet been configured by an administrator.\n' +
-      '- **`429 RATE_LIMITED`**: Back off exponentially and retry with the same `Idempotency-Key`.',
-    sources: [
-      { title: 'Docs: Error Handling', href: '/docs/error-handling' },
-      { title: 'System Status', href: '/status' },
+    id: 'managed-databases-engines',
+    category: 'Databases & API',
+    title: 'Managed Databases (PostgreSQL, MySQL & MongoDB)',
+    keywords: [
+      'database',
+      'databases',
+      'dbaas',
+      'postgres',
+      'postgresql',
+      'mysql',
+      'mongodb',
+      'mongo',
+      'nosql',
+      'sql',
+      'cluster',
+      'connection string',
+      'uri',
+      'backup',
+      'backups',
+      'restore',
     ],
-    followUps: ['How do I connect my app to a Database Orbit database?', 'Show Database Orbit USD pricing plans and quotas'],
+    answer:
+      'Database Orbit’s primary offering right now is **automated Linux & Windows Cloud VPS hosting** (`/vps`), where you can run PostgreSQL, MySQL, MongoDB, Docker, web apps, or Windows workloads with full root/Administrator control.\n\n' +
+      'We also include built-in platform architecture for **Managed Databases** (PostgreSQL 16, MySQL 8.0, MongoDB 7), compressed backups/restores, and scoped developer API keys (`/dashboard/api-keys`). If you need a dedicated managed database setup, ask to **talk to a human** and our team can provision a tailored plan for you.',
+    sources: [
+      { title: 'Cloud VPS Hosting', href: '/vps' },
+      { title: 'Documentation', href: '/docs' },
+    ],
+    followUps: [
+      'Show Cloud VPS plans & USD pricing',
+      'How do API keys and the REST API work?',
+      'I want to talk to a human',
+    ],
+  },
+  {
+    id: 'api-keys-developers',
+    category: 'Databases & API',
+    title: 'Developer REST API & Scoped API Keys',
+    keywords: [
+      'api',
+      'rest',
+      'rest api',
+      'api key',
+      'api keys',
+      'endpoint',
+      'endpoints',
+      'developer',
+      'sdk',
+      'curl',
+      'webhook',
+      'webhooks',
+      'automate',
+      'automation',
+      'docs',
+      'documentation',
+    ],
+    answer:
+      'Database Orbit provides a structured REST API at `https://api.databaseorbit.com/v1` with OpenAPI documentation and scoped API keys:\n\n' +
+      '- Create organization-scoped keys (`cb_live_...`) in `/dashboard/api-keys` (raw secret shown once, SHA-256 hashed at rest).\n' +
+      '- Authenticate with `X-API-Key: <your-key>` or `Authorization: Bearer <token>`.\n' +
+      '- Every response follows a clean `{ data, meta: { requestId } }` envelope with idempotency protection.',
+    sources: [
+      { title: 'API Reference', href: '/docs/api-reference' },
+      { title: 'API Keys Console', href: '/dashboard/api-keys' },
+    ],
+    followUps: [
+      'How does Database Orbit protect my data and credentials?',
+      'Show Cloud VPS plans & USD pricing',
+    ],
+  },
+  {
+    id: 'troubleshooting-status',
+    category: 'Support & Status',
+    title: 'Troubleshooting, Uptime & Support Tickets',
+    keywords: [
+      'error',
+      'errors',
+      'issue',
+      'problem',
+      'broken',
+      'not working',
+      'down',
+      'offline',
+      'uptime',
+      'status',
+      'slow',
+      'cant connect',
+      'cannot connect',
+      'troubleshoot',
+      'fix',
+      'ticket',
+      'tickets',
+      'notification',
+      'notifications',
+    ],
+    answer:
+      'Here are the fastest ways to resolve common issues on Database Orbit:\n\n' +
+      '- **Server Still Deploying:** Linux servers usually finish in **1–5 minutes**; Windows Server installations take **5–15 minutes**. Refresh `/dashboard/vps` or watch your notification bell for the ready alert.\n' +
+      '- **Card Declined at Checkout:** Ensure your Visa/Mastercard/Amex has international USD online payments enabled, sufficient balance, and matching billing details — or try another card in `/dashboard/payment-settings`.\n' +
+      '- **Cannot Connect via SSH/RDP:** Verify the server status is **Running**, confirm port `22` (Linux) or `3389` (Windows), and copy the fresh password via **Reveal Credentials**.\n' +
+      '- **Need Direct Help?** Check `/status` for live platform uptime, open a ticket in `/dashboard/support`, or ask me to **talk to a human** right now.',
+    sources: [
+      { title: 'System Status', href: '/status' },
+      { title: 'Support Center', href: '/dashboard/support' },
+    ],
+    followUps: [
+      'I want to talk to a human',
+      'How do I connect to my VPS via SSH or Windows RDP?',
+    ],
   },
 ];
 
 const SYNONYMS: Record<string, string[]> = {
-  mongo: ['mongodb', 'cluster', 'nosql'],
-  mongodb: ['mongo', 'cluster'],
-  pg: ['postgres', 'postgresql', 'sql'],
-  postgres: ['postgresql', 'sql'],
-  price: ['pricing', 'cost', 'usd', 'plan', 'plans'],
-  cost: ['pricing', 'price', 'usd', 'billing', 'overage'],
-  deploy: ['provision', 'provisioning', 'create', 'launch'],
-  auth: ['authentication', 'login', 'mfa', 'rbac', 'key', 'security'],
-  chat: ['assistant', 'train', 'training', 'knowledge'],
-  help: ['troubleshoot', 'error', 'support', 'guide'],
+  orbito: ['assistant', 'ai', 'bot'],
+  vps: ['server', 'cloud', 'instance', 'virtual', 'compute', 'hosting'],
+  server: ['vps', 'cloud', 'instance', 'deploy', 'hosting'],
+  servers: ['vps', 'cloud', 'plans', 'hosting'],
+  windows: ['rdp', 'remote', 'os', 'windows server'],
+  rdp: ['windows', 'connect', 'remote desktop', '3389'],
+  ssh: ['linux', 'connect', 'root', '22', 'terminal'],
+  linux: ['ubuntu', 'debian', 'rocky', 'alma', 'ssh', 'os'],
+  ubuntu: ['linux', 'os'],
+  price: ['pricing', 'cost', 'usd', 'plan', 'plans', 'how much'],
+  prices: ['pricing', 'cost', 'usd', 'plan', 'plans'],
+  cost: ['pricing', 'price', 'usd', 'billing'],
+  cheap: ['pricing', 'plans', 'cheapest', '22'],
+  pay: ['payment', 'billing', 'card', 'checkout'],
+  card: ['payment', 'billing', 'visa', 'mastercard', 'checkout'],
+  cards: ['payment', 'billing', 'visa', 'mastercard'],
+  invoice: ['invoices', 'pdf', 'receipt', 'billing'],
+  deploy: ['order', 'buy', 'launch', 'provisioning', 'setup'],
+  buy: ['order', 'deploy', 'pricing', 'plans'],
+  order: ['buy', 'deploy', 'pricing', 'checkout'],
+  location: ['region', 'regions', 'country', 'datacenter'],
+  locations: ['region', 'regions', 'countries', 'datacenter'],
+  usa: ['us', 'region', 'united states'],
+  europe: ['eu', 'region', 'germany'],
+  auth: ['authentication', 'login', 'mfa', '2fa', 'security', 'account'],
+  '2fa': ['mfa', 'authenticator', 'google authenticator', 'security'],
+  mfa: ['2fa', 'authenticator', 'google authenticator', 'security'],
+  signup: ['sign up', 'register', 'account'],
+  register: ['sign up', 'signup', 'account'],
+  mongo: ['mongodb', 'database', 'nosql'],
+  pg: ['postgres', 'postgresql', 'database'],
+  postgres: ['postgresql', 'database'],
+  help: ['troubleshoot', 'error', 'support', 'orbito'],
+  human: ['support', 'agent', 'person', 'contact'],
+  refund: ['refunds', 'cancel', 'billing', 'dispute'],
 };
 
 function tokenize(text: string): string[] {
   const raw = text
     .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, ' ')
+    .replace(/[^a-z0-9\s.-]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 2);
   const expanded = new Set<string>(raw);
@@ -288,26 +740,67 @@ export function queryTrainedKnowledge(
   query: string,
   extraDocs: AssistantDoc[] = [],
   liveContextNote?: string,
+  options?: { isAuthenticated?: boolean },
 ): AssistantReply {
   const allDocs = [...extraDocs, ...BUILTIN_TRAINING_DOCS];
   const tokens = tokenize(query);
   const normalizedQuery = query.toLowerCase().trim();
 
-  if (!normalizedQuery || /^(hi|hello|hey|yo|good morning|good afternoon|good evening)\b/.test(normalizedQuery)) {
+  // 1. Human support escalation detection (highest priority)
+  if (isHumanSupportRequest(normalizedQuery)) {
+    if (options?.isAuthenticated) {
+      return {
+        reply:
+          'I would be glad to connect you with a **Database Orbit** support specialist right away.\n\n' +
+          'Since you are signed in, confirm your message below and I will open a priority support ticket on your account and notify our team immediately.',
+        confidence: 1,
+        mode: 'trained-local',
+        action: 'REQUEST_HUMAN_TICKET',
+        sources: [{ title: 'Support Center', href: '/dashboard/support' }],
+        suggestedFollowUps: ['Show Cloud VPS plans & USD pricing', 'How do I connect to my VPS via SSH or Windows RDP?'],
+        matchedTopics: ['Human Support Escalation'],
+      };
+    }
+
     return {
       reply:
-        'Hello! I am the **Database Orbit AI Assistant**, trained on Database Orbit Cloud (PostgreSQL 16, MySQL 8.0, and MongoDB 7), USD pricing plans, REST API endpoints, backups, RBAC security, and deployment workflows.\n\nAsk me anything about deploying, connecting your application, pricing, or troubleshooting.',
+        'I would be glad to connect you with a **Database Orbit** human support specialist right away.\n\n' +
+        'Since you do not have a signed-in account yet, please share your **active email address** below (or type it directly in the chat) along with a quick summary of what you need help with. Our team will follow up directly in your inbox.',
+      confidence: 1,
+      mode: 'trained-local',
+      action: 'REQUEST_HUMAN_EMAIL',
+      sources: [
+        { title: 'Create Free Account', href: '/auth/sign-up' },
+        { title: 'Contact Sales', href: '/contact-sales' },
+      ],
+      suggestedFollowUps: ['Show Cloud VPS plans & USD pricing', 'How do I create an account?'],
+      matchedTopics: ['Human Support Escalation'],
+    };
+  }
+
+  // 2. Friendly greetings
+  if (
+    !normalizedQuery ||
+    /^(hi|hello|hey|yo|sup|greetings|good morning|good afternoon|good evening|thanks|thank you)\b[!.?\s]*$/.test(
+      normalizedQuery,
+    )
+  ) {
+    return {
+      reply:
+        'Hello! I am **Orbito**, your **Database Orbit** AI assistant.\n\n' +
+        'Ask me anything about our **Linux & Windows Cloud VPS plans**, pricing, global regions, SSH/RDP access, card billing, PDF invoices, account security, or API — or let me know anytime if you would like to **speak with a human**.',
       confidence: 1,
       mode: 'trained-local',
       sources: [
-        { title: 'Documentation Portal', href: '/docs' },
-        { title: 'Pricing & USD Estimator', href: '/pricing' },
+        { title: 'Cloud VPS Plans', href: '/vps' },
+        { title: 'Documentation', href: '/docs' },
       ],
-      suggestedFollowUps: ASSISTANT_STARTER_PROMPTS.slice(0, 3),
+      suggestedFollowUps: ASSISTANT_STARTER_PROMPTS.slice(0, 4),
       matchedTopics: ['Welcome'],
     };
   }
 
+  // 3. Ranked BM25-style keyword + synonym matching across custom & built-in knowledge
   const scored = allDocs
     .map((doc) => {
       let score = 0;
@@ -318,38 +811,44 @@ export function queryTrainedKnowledge(
       if (normalizedQuery.includes(titleLower) || titleLower.includes(normalizedQuery)) score += 12;
 
       for (const kw of kwSet) {
-        if (normalizedQuery.includes(kw)) score += kw.includes(' ') ? 7 : 4.5;
+        if (normalizedQuery.includes(kw)) score += kw.includes(' ') ? 7.5 : 4.5;
       }
       for (const tok of tokens) {
         if (kwSet.some((k) => k === tok)) score += 3.2;
         else if (kwSet.some((k) => k.includes(tok))) score += 1.6;
         if (titleLower.includes(tok)) score += 2.2;
-        if (bodyLower.includes(tok)) score += 0.7;
+        if (bodyLower.includes(tok)) score += 0.75;
       }
-      if (doc.isCustom && score > 0) score += 2.5;
+      if (doc.isCustom && score > 0) score += 3.0;
       return { doc, score };
     })
     .filter((s) => s.score > 0)
     .sort((a, b) => b.score - a.score);
 
-  if (scored.length === 0 || scored[0].score < 2.2) {
+  if (scored.length === 0 || scored[0].score < 2.0) {
     return {
       reply:
-        'I did not find an exact match in my current Database Orbit training corpus for that question. You can explore our full documentation, check USD pricing, or contact support.',
-      confidence: 0.2,
+        'I want to make sure you get an accurate answer about **Database Orbit**. I can help with **Cloud VPS plans & USD pricing**, **Linux & Windows Server OS options**, **global regions**, **SSH/RDP setup**, **card billing & invoices**, **Google Authenticator MFA**, and **custom enterprise quotes**.\n\n' +
+        (liveContextNote ? `${liveContextNote}\n\n` : '') +
+        'Could you rephrase your question slightly, or click **I want to talk to a human** below so a Database Orbit specialist can assist you directly?',
+      confidence: 0.25,
       mode: 'trained-local',
       sources: [
-        { title: 'Documentation Portal', href: '/docs' },
-        { title: 'API Reference', href: '/docs/api-reference' },
+        { title: 'Cloud VPS Hosting', href: '/vps' },
+        { title: 'Documentation', href: '/docs' },
         { title: 'Contact Sales', href: '/contact-sales' },
       ],
-      suggestedFollowUps: ASSISTANT_STARTER_PROMPTS.slice(0, 3),
+      suggestedFollowUps: [
+        'Show Cloud VPS plans & USD pricing',
+        'How do I deploy a Cloud VPS?',
+        'I want to talk to a human',
+      ],
       matchedTopics: [],
     };
   }
 
   const top = scored[0].doc;
-  const second = scored[1] && scored[1].score >= scored[0].score * 0.55 ? scored[1].doc : null;
+  const second = scored[1] && scored[1].score >= scored[0].score * 0.58 ? scored[1].doc : null;
   const confidence = Math.min(0.99, Math.round((scored[0].score / (scored[0].score + 6)) * 100) / 100);
 
   let reply = `**${top.title}**\n\n${top.answer}`;
@@ -365,12 +864,17 @@ export function queryTrainedKnowledge(
     sourceMap.set(s.href, s);
   }
 
+  const followUps = top.followUps.length ? [...top.followUps] : ASSISTANT_STARTER_PROMPTS.slice(0, 2);
+  if (!followUps.some((f) => /human/i.test(f))) {
+    followUps.push('I want to talk to a human');
+  }
+
   return {
     reply,
     confidence,
     mode: 'trained-local',
     sources: [...sourceMap.values()].slice(0, 4),
-    suggestedFollowUps: top.followUps.length ? top.followUps : ASSISTANT_STARTER_PROMPTS.slice(0, 2),
+    suggestedFollowUps: followUps.slice(0, 4),
     codeSnippet: top.codeSnippet ?? second?.codeSnippet,
     matchedTopics: [top.title, ...(second ? [second.title] : [])],
   };
