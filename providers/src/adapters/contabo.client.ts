@@ -131,12 +131,32 @@ export interface ContaboVpsPackagePreset {
 }
 
 export const CONTABO_VPS_PACKAGES: ContaboVpsPackagePreset[] = [
+  // Cloud VPS (Standard SSD)
   { productId: 'V153', label: 'Cloud VPS 4', vcpu: 4, ramMb: 8192, diskGb: 100, bandwidthGb: 200 },
   { productId: 'V154', label: 'Cloud VPS 6', vcpu: 6, ramMb: 12288, diskGb: 200, bandwidthGb: 300 },
   { productId: 'V155', label: 'Cloud VPS 8', vcpu: 8, ramMb: 24576, diskGb: 300, bandwidthGb: 500 },
   { productId: 'V156', label: 'Cloud VPS 12', vcpu: 12, ramMb: 49152, diskGb: 400, bandwidthGb: 750 },
   { productId: 'V157', label: 'Cloud VPS 16', vcpu: 16, ramMb: 65536, diskGb: 500, bandwidthGb: 900 },
   { productId: 'V158', label: 'Cloud VPS 18', vcpu: 18, ramMb: 98304, diskGb: 600, bandwidthGb: 1000 },
+  // Cloud VPS Plus (AMD EPYC · NVMe)
+  { productId: 'V159', label: 'Cloud VPS Plus 4', vcpu: 4, ramMb: 8192, diskGb: 150, bandwidthGb: 200 },
+  { productId: 'V160', label: 'Cloud VPS Plus 6', vcpu: 6, ramMb: 12288, diskGb: 300, bandwidthGb: 300 },
+  { productId: 'V161', label: 'Cloud VPS Plus 8', vcpu: 8, ramMb: 24576, diskGb: 450, bandwidthGb: 500 },
+  { productId: 'V162', label: 'Cloud VPS Plus 12', vcpu: 12, ramMb: 49152, diskGb: 600, bandwidthGb: 750 },
+  { productId: 'V163', label: 'Cloud VPS Plus 16', vcpu: 16, ramMb: 65536, diskGb: 750, bandwidthGb: 900 },
+  { productId: 'V164', label: 'Cloud VPS Plus 18', vcpu: 18, ramMb: 98304, diskGb: 900, bandwidthGb: 1000 },
+  // Storage VPS (High-Capacity SSD)
+  { productId: 'V93', label: 'VPS 10 Storage', vcpu: 2, ramMb: 4096, diskGb: 300, bandwidthGb: 200 },
+  { productId: 'V96', label: 'VPS 20 Storage', vcpu: 3, ramMb: 8192, diskGb: 400, bandwidthGb: 200 },
+  { productId: 'V99', label: 'VPS 30 Storage', vcpu: 6, ramMb: 18432, diskGb: 1000, bandwidthGb: 300 },
+  { productId: 'V102', label: 'VPS 40 Storage', vcpu: 8, ramMb: 30720, diskGb: 1200, bandwidthGb: 500 },
+  { productId: 'V105', label: 'VPS 50 Storage', vcpu: 14, ramMb: 51200, diskGb: 1400, bandwidthGb: 750 },
+  // Cloud VDS (Dedicated Physical Cores · NVMe)
+  { productId: 'V8', label: 'VDS S', vcpu: 6, ramMb: 24576, diskGb: 180, bandwidthGb: 500 },
+  { productId: 'V9', label: 'VDS M', vcpu: 8, ramMb: 32768, diskGb: 240, bandwidthGb: 500 },
+  { productId: 'V10', label: 'VDS L', vcpu: 12, ramMb: 49152, diskGb: 360, bandwidthGb: 1000 },
+  { productId: 'V11', label: 'VDS XL', vcpu: 16, ramMb: 65536, diskGb: 480, bandwidthGb: 1000 },
+  { productId: 'V16', label: 'VDS XXL', vcpu: 24, ramMb: 98304, diskGb: 720, bandwidthGb: 1000 },
 ];
 
 const CONTABO_EXACT_IMAGE_NAMES: Record<string, string[]> = {
