@@ -70,7 +70,7 @@ export class AuthService {
         name: input.name.trim(),
         passwordHash,
         role: 'CUSTOMER',
-        status: this.appConfig.config.isDevelopment || this.appConfig.config.isTest ? 'ACTIVE' : 'PENDING_VERIFICATION',
+        status: this.appConfig.config.isTest ? 'ACTIVE' : 'PENDING_VERIFICATION',
         emailVerifiedAt: this.appConfig.config.isTest ? new Date() : null,
       },
     });
@@ -159,6 +159,80 @@ export class AuthService {
     return { verified: true };
   }
 
+  async resendVerification(rawEmail: string, meta?: RequestMeta) {
+    const email = String(rawEmail ?? '').toLowerCase().trim();
+    if (!email) {
+      throw new AppError('VALIDATION_FAILED', 'Please enter your email address.', HttpStatus.BAD_REQUEST);
+    }
+    const user = await this.prisma.user.findUnique({ where: { email } });
+    // Avoid account enumeration: return generic success for unknown, suspended, or already-verified emails
+    if (!user || user.deletedAt || user.status === 'SUSPENDED' || user.emailVerifiedAt) {
+      return { sent: true };
+    }
+
+    // 60-second cooldown to prevent verification email abuse
+    const recent = await this.prisma.verificationToken.findFirst({
+      where: {
+        userId: user.id,
+        type: 'EMAIL_VERIFICATION',
+        createdAt: { gte: new Date(Date.now() - 60 * 1000) },
+      },
+      orderBy: { createdAt: 'desc' },
+    });
+    if (recent) {
+      throw new AppError(
+        'RATE_LIMITED',
+        'A verification email was just sent. Please wait 60 seconds and check your inbox or spam folder.',
+        HttpStatus.TOO_MANY_REQUESTS,
+      );
+    }
+
+    await this.prisma.verificationToken.updateMany({
+      where: { userId: user.id, type: 'EMAIL_VERIFICATION', usedAt: null },
+      data: { usedAt: new Date() },
+    });
+
+    const verification = generateOpaqueToken(32);
+    await this.prisma.verificationToken.create({
+      data: {
+        userId: user.id,
+        type: 'EMAIL_VERIFICATION',
+        tokenHash: verification.hash,
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+      },
+    });
+
+    const org = await this.prisma.organization.findFirst({
+      where: { ownerId: user.id, deletedAt: null },
+      orderBy: { createdAt: 'asc' },
+      select: { id: true, name: true },
+    });
+
+    if (!this.appConfig.config.isTest) {
+      void this.emailService
+        .sendWelcomeVerifyEmail({
+          to: user.email,
+          name: user.name,
+          organizationName: org?.name || `${user.name}'s Workspace`,
+          verificationToken: verification.token,
+        })
+        .catch(() => {});
+    }
+
+    await this.audit.log({
+      actorId: user.id,
+      organizationId: org?.id,
+      action: 'auth.resend_verification',
+      resourceType: 'User',
+      resourceId: user.id,
+      ipAddress: meta?.ip,
+      userAgent: meta?.userAgent,
+      requestId: meta?.requestId,
+    });
+
+    return { sent: true };
+  }
+
   async login(rawInput: unknown, meta: RequestMeta) {
     const input = loginSchema.parse(rawInput);
     const email = input.email.toLowerCase().trim();
@@ -185,6 +259,14 @@ export class AuthService {
         },
       });
       throw new AppError('UNAUTHENTICATED', 'Invalid email or password.', HttpStatus.UNAUTHORIZED);
+    }
+
+    if (!user.emailVerifiedAt || user.status === 'PENDING_VERIFICATION') {
+      throw new AppError(
+        'EMAIL_NOT_VERIFIED',
+        'Please verify your email address before signing in. Check your inbox for the verification link or request a new one.',
+        HttpStatus.FORBIDDEN,
+      );
     }
 
     if (user.mfaEnabled && user.mfaSecretEncrypted) {
@@ -266,6 +348,9 @@ export class AuthService {
     }
     if (existing.user.status === 'SUSPENDED') {
       throw new AppError('ACCOUNT_SUSPENDED', 'Account is suspended.', HttpStatus.FORBIDDEN);
+    }
+    if (!existing.user.emailVerifiedAt || existing.user.status === 'PENDING_VERIFICATION') {
+      throw new AppError('EMAIL_NOT_VERIFIED', 'Please verify your email address before continuing.', HttpStatus.FORBIDDEN);
     }
 
     // Rotate refresh token on every use

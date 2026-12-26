@@ -47,8 +47,12 @@ export class AuthController {
   @Public()
   @Post('resend-verification')
   @HttpCode(HttpStatus.OK)
-  async resendVerification() {
-    return { sent: true };
+  async resendVerification(@Body() body: { email?: string }, @Req() req: AuthedRequest) {
+    return this.authService.resendVerification(body?.email ?? '', {
+      ip: extractClientIp(req.ip, req.headers) ?? undefined,
+      userAgent: req.header('user-agent'),
+      requestId: req.requestId,
+    });
   }
 
   @Public()

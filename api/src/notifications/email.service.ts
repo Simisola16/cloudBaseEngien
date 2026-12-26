@@ -491,7 +491,7 @@ export class EmailService {
     const rendered = this.renderExecutiveEmail({
       preheader: 'Verify your email address to activate your Database Orbit workspace.',
       heading: `Welcome to Database Orbit, ${params.name}`,
-      intro: `Your workspace "${params.organizationName}" has been created. Please verify your email address to unlock full access to your managed database control plane.`,
+      intro: `Your workspace "${params.organizationName}" has been created. Please verify your email address before signing in to activate your Database Orbit account.`,
       badge: { label: 'Verify Email', tone: 'blue' },
       rows: [
         { label: 'Account Email', value: params.to },
