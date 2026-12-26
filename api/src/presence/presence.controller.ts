@@ -24,6 +24,10 @@ export class PresenceController {
     @Body() body: HeartbeatInput,
     @Req() req: AuthedRequest,
   ) {
+    // Never overwrite a client's real IP / geolocation when an admin is impersonating their dashboard
+    if (auth.impersonatedBy) {
+      return { ok: true, skipped: true };
+    }
     return this.presence.recordHeartbeat(auth.userId, auth.sessionId, body ?? {}, {
       ip: req.ip,
       userAgent: req.header('user-agent'),

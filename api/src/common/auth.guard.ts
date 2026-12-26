@@ -37,6 +37,8 @@ export interface AuthContext {
   name: string;
   platformRole: UserRole;
   sessionId?: string;
+  /** Admin userId when acting via an audited impersonation token. */
+  impersonatedBy?: string;
   apiKeyId?: string;
   apiKeyOrgId?: string;
   apiKeyScopes?: string[];
@@ -180,6 +182,27 @@ export class DualAuthGuard implements CanActivate {
     if (!session || session.revokedAt || session.expiresAt < new Date()) {
       throw new AppError('UNAUTHENTICATED', 'Session is expired or revoked.', HttpStatus.UNAUTHORIZED);
     }
+
+    if (claims.impBy) {
+      if (session.userId !== claims.impBy) {
+        throw new AppError('UNAUTHENTICATED', 'Impersonation session is no longer valid.', HttpStatus.UNAUTHORIZED);
+      }
+      const adminActor = await this.prisma.user.findUnique({
+        where: { id: claims.impBy },
+        select: { id: true, role: true, status: true, deletedAt: true },
+      });
+      if (
+        !adminActor ||
+        adminActor.deletedAt ||
+        adminActor.status === 'SUSPENDED' ||
+        (adminActor.role !== 'SUPER_ADMIN' && adminActor.role !== 'PLATFORM_ADMIN')
+      ) {
+        throw new AppError('UNAUTHENTICATED', 'Impersonation authority has been revoked.', HttpStatus.UNAUTHORIZED);
+      }
+    } else if (session.userId !== claims.sub) {
+      throw new AppError('UNAUTHENTICATED', 'Session does not match token subject.', HttpStatus.UNAUTHORIZED);
+    }
+
     if (!user || user.deletedAt) {
       throw new AppError('UNAUTHENTICATED', 'User account not found.', HttpStatus.UNAUTHORIZED);
     }
@@ -193,6 +216,7 @@ export class DualAuthGuard implements CanActivate {
       name: user.name,
       platformRole: user.role as UserRole,
       sessionId: session.id,
+      ...(claims.impBy ? { impersonatedBy: claims.impBy } : {}),
       permissions: effectivePermissions(user.role as UserRole, null),
     };
   }

@@ -2,6 +2,7 @@ import { Body, Controller, Delete, Get, HttpStatus, Param, Patch, Post, Put, Que
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
 import { annualPriceCents, buildPaginationMeta, normalizePagination, planInputSchema, UserRole } from '@cloudbase/shared';
+import { signAccessToken } from '@cloudbase/auth';
 import { billingIntervalDurationMs, estimateMargin, ledgerKey, priceForInterval, type PayPalBillingInterval } from '@cloudbase/billing';
 import { sanitizePlainText } from '@cloudbase/security';
 import {
@@ -254,6 +255,102 @@ export class AdminController {
       this.prisma.invoice.findMany({ where: { organizationId: { in: orgIds } }, orderBy: { createdAt: 'desc' }, take: 20 }),
     ]);
     return { user, deployments, invoices };
+  }
+
+  @Post('customers/:id/impersonate')
+  @RequireRoles(UserRole.PLATFORM_ADMIN, UserRole.SUPER_ADMIN)
+  @RequirePermissions('admin:write')
+  async impersonateCustomer(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ) {
+    if (!auth.sessionId) {
+      throw new AppError('UNAUTHENTICATED', 'An active admin session is required to log in as a client.', HttpStatus.UNAUTHORIZED);
+    }
+    if (id === auth.userId) {
+      throw new AppError('VALIDATION_FAILED', 'You are already signed into this account.', HttpStatus.BAD_REQUEST);
+    }
+
+    const target = await this.prisma.user.findUnique({
+      where: { id },
+      include: {
+        memberships: {
+          where: { organization: { deletedAt: null } },
+          orderBy: { createdAt: 'asc' },
+          take: 1,
+          include: { organization: { select: { id: true, name: true } } },
+        },
+      },
+    });
+
+    if (!target || target.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Client account not found.', HttpStatus.NOT_FOUND);
+    }
+    if (target.role === 'SUPER_ADMIN') {
+      throw new AppError('FORBIDDEN', 'Super administrator accounts cannot be impersonated.', HttpStatus.FORBIDDEN);
+    }
+    if (auth.platformRole !== 'SUPER_ADMIN' && target.role === 'PLATFORM_ADMIN') {
+      throw new AppError('FORBIDDEN', 'Only a super administrator can log in as another platform administrator.', HttpStatus.FORBIDDEN);
+    }
+    if (target.status === 'SUSPENDED') {
+      throw new AppError(
+        'ACCOUNT_SUSPENDED',
+        'This account is currently suspended. Reactivate it before logging in as client.',
+        HttpStatus.CONFLICT,
+      );
+    }
+
+    const ttlSeconds = 60 * 60; // 60-minute audited impersonation session
+    const accessToken = signAccessToken(
+      {
+        sub: target.id,
+        sid: auth.sessionId,
+        role: target.role,
+        impBy: auth.userId,
+      },
+      this.appConfig.config.authSecret,
+      ttlSeconds,
+    );
+
+    await this.audit.log({
+      actorId: auth.userId,
+      action: 'admin.customer.impersonated',
+      resourceType: 'User',
+      resourceId: target.id,
+      metadata: {
+        adminEmail: auth.email,
+        targetEmail: target.email,
+        targetName: target.name,
+        targetRole: target.role,
+        ttlSeconds,
+      },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    const primaryOrg = target.memberships[0]?.organization ?? null;
+
+    return {
+      accessToken,
+      expiresInSeconds: ttlSeconds,
+      organizationId: primaryOrg?.id ?? null,
+      organizationName: primaryOrg?.name ?? null,
+      user: {
+        id: target.id,
+        email: target.email,
+        name: target.name,
+        role: target.role,
+        mfaEnabled: target.mfaEnabled,
+        emailVerified: Boolean(target.emailVerifiedAt),
+        createdAt: target.createdAt.toISOString(),
+      },
+      impersonatedBy: {
+        id: auth.userId,
+        email: auth.email,
+        name: auth.name,
+      },
+    };
   }
 
   @Post('customers/:id/suspend')

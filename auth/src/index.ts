@@ -28,6 +28,8 @@ export interface AccessTokenClaims {
   sid: string;
   role: string;
   kind: 'access';
+  /** Present only when a platform/super admin is impersonating a client session. */
+  impBy?: string;
 }
 
 export interface MfaChallengeClaims {
