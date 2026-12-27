@@ -206,6 +206,8 @@ export class UsageController {
             interval: subscription.interval,
             isCustomPricing: subscription.plan.isCustomPricing,
             customPriceCents: subscription.customPriceCents,
+            paymentProvider: subscription.paymentProvider,
+            currentPeriodStart: subscription.currentPeriodStart,
             currentPeriodEnd: subscription.currentPeriodEnd,
             assignedNote:
               assignedAudit && assignedAudit.resourceId === subscription.id

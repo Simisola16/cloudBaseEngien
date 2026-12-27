@@ -79,6 +79,35 @@ export class AutoBillingService implements OnModuleInit, OnModuleDestroy {
     const now = new Date();
 
     try {
+      // Expire completed admin-assigned Free Trials cleanly with zero invoice or card charge
+      const expiredTrials = await this.prisma.subscription.findMany({
+        where: {
+          ...(organizationId ? { organizationId } : {}),
+          status: 'TRIALING',
+          paymentProvider: 'ADMIN_TRIAL',
+          currentPeriodEnd: { lte: now },
+        },
+        include: { organization: { select: { id: true, name: true, ownerId: true } } },
+        take: 50,
+      });
+      for (const trial of expiredTrials) {
+        await this.prisma.subscription.update({
+          where: { id: trial.id },
+          data: { status: 'CANCELED', canceledAt: now, autoRenew: false, cancelAtPeriodEnd: false },
+        });
+        await this.notifications
+          .create({
+            organizationId: trial.organizationId,
+            userId: trial.organization.ownerId,
+            type: 'billing.free_trial_ended',
+            title: 'Your Free Trial period has ended',
+            body: `The complimentary Free Trial for "${trial.organization.name}" ended on ${now.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' })}. No invoice was charged.`,
+            metadata: { subscriptionId: trial.id, href: '/dashboard/billing' },
+            sendEmail: false,
+          })
+          .catch(() => {});
+      }
+
       const dueSubs = await this.prisma.subscription.findMany({
         where: {
           ...(organizationId ? { organizationId } : {}),

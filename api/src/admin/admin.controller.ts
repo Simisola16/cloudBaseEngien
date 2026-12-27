@@ -1458,6 +1458,244 @@ export class AdminController {
     return { subscription, emailResult };
   }
 
+  /**
+   * Assign a zero-invoice Free Trial to any client organization with explicit Start & End dates.
+   * Never creates any Invoice, Payment, or BillingLedgerEntry record and never triggers card charges.
+   */
+  @Post('subscriptions/assign-free-trial')
+  @RequirePermissions('admin:write')
+  async assignFreeTrial(
+    @CurrentAuth() auth: AuthContext,
+    @Body()
+    body: {
+      organizationId: string;
+      startDate: string;
+      endDate: string;
+      note?: string;
+      sendEmail?: boolean;
+    },
+    @Req() req: AuthedRequest,
+  ) {
+    const orgId = body?.organizationId?.trim();
+    if (!orgId) {
+      throw new AppError('VALIDATION_FAILED', 'Client organizationId is required.', HttpStatus.BAD_REQUEST);
+    }
+
+    const rawStart = String(body?.startDate ?? '').trim();
+    const rawEnd = String(body?.endDate ?? '').trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawStart) || !/^\d{4}-\d{2}-\d{2}$/.test(rawEnd)) {
+      throw new AppError('VALIDATION_FAILED', 'Valid startDate and endDate (YYYY-MM-DD) are required.', HttpStatus.BAD_REQUEST);
+    }
+
+    const startAt = new Date(`${rawStart}T00:00:00.000Z`);
+    const endAt = new Date(`${rawEnd}T23:59:59.999Z`);
+    if (Number.isNaN(startAt.getTime()) || Number.isNaN(endAt.getTime())) {
+      throw new AppError('VALIDATION_FAILED', 'Invalid trial start or end date.', HttpStatus.BAD_REQUEST);
+    }
+    if (endAt.getTime() <= startAt.getTime()) {
+      throw new AppError('VALIDATION_FAILED', 'Trial end date must be after the start date.', HttpStatus.BAD_REQUEST);
+    }
+
+    const org = await this.prisma.organization.findUnique({
+      where: { id: orgId },
+      include: { owner: { select: { id: true, name: true, email: true } } },
+    });
+    if (!org || org.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Client organization not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const note = body?.note ? sanitizePlainText(body.note, 1500) : undefined;
+
+    let trialPlan = await this.prisma.subscriptionPlan.findUnique({ where: { code: 'free-trial' } });
+    if (!trialPlan) {
+      trialPlan = await this.prisma.subscriptionPlan.create({
+        data: {
+          code: 'free-trial',
+          name: 'Free Trial',
+          description: 'Complimentary Free Trial access assigned by Database Orbit administration — no invoice or charge.',
+          monthlyPriceCents: 0,
+          annualDiscountPercent: 0,
+          isCustomPricing: true,
+          isActive: true,
+          isPublic: false,
+          sortOrder: 7,
+          entitlements: {
+            maxDatabaseInstances: null,
+            includedStorageGb: null,
+            includedTransferGb: null,
+            features: [
+              'Complimentary Free Trial — $0.00 USD',
+              'No invoice generated & no automatic card charge',
+              'Custom start & end date managed by Database Orbit',
+              'Full Cloud VPS workspace access during trial period',
+            ],
+            backups: 'CUSTOM',
+            monitoring: 'CUSTOM',
+            support: 'PRIORITY',
+            teamCollaboration: true,
+            highAvailabilityOptions: true,
+          } as never,
+          overageRates: { storagePerGbCents: 0, transferPerGbCents: 0, extraInstanceCents: 0 } as never,
+          providerMappings: [] as never,
+        },
+      });
+    }
+
+    const now = new Date();
+    const existingSub = await this.prisma.subscription.findFirst({
+      where: { organizationId: org.id },
+      orderBy: { updatedAt: 'desc' },
+    });
+
+    const subscription = existingSub
+      ? await this.prisma.subscription.update({
+          where: { id: existingSub.id },
+          data: {
+            planId: trialPlan.id,
+            status: 'TRIALING',
+            interval: 'MONTHLY',
+            customPriceCents: 0,
+            paymentProvider: 'ADMIN_TRIAL',
+            currentPeriodStart: startAt,
+            currentPeriodEnd: endAt,
+            autoRenew: false,
+            cancelAtPeriodEnd: true,
+            canceledAt: null,
+            pastDueSince: null,
+            paymentRetryCount: 0,
+            lastAutoChargeError: null,
+          },
+          include: {
+            organization: { select: { id: true, name: true, billingEmail: true, owner: { select: { name: true, email: true } } } },
+            plan: true,
+          },
+        })
+      : await this.prisma.subscription.create({
+          data: {
+            organizationId: org.id,
+            planId: trialPlan.id,
+            status: 'TRIALING',
+            interval: 'MONTHLY',
+            customPriceCents: 0,
+            paymentProvider: 'ADMIN_TRIAL',
+            currentPeriodStart: startAt,
+            currentPeriodEnd: endAt,
+            autoRenew: false,
+            cancelAtPeriodEnd: true,
+          },
+          include: {
+            organization: { select: { id: true, name: true, billingEmail: true, owner: { select: { name: true, email: true } } } },
+            plan: true,
+          },
+        });
+
+    await this.prisma.subscription.updateMany({
+      where: { organizationId: org.id, id: { not: subscription.id }, status: { not: 'CANCELED' } },
+      data: { status: 'CANCELED', canceledAt: now, autoRenew: false },
+    });
+
+    const durationDays = Math.max(1, Math.round((endAt.getTime() - startAt.getTime()) / (24 * 60 * 60 * 1000)));
+    const startLabel = startAt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' });
+    const endLabel = endAt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' });
+
+    await this.audit.log({
+      actorId: auth.userId,
+      organizationId: org.id,
+      action: 'admin.subscription.assigned',
+      resourceType: 'Subscription',
+      resourceId: subscription.id,
+      metadata: {
+        planCode: trialPlan.code,
+        isFreeTrial: true,
+        noInvoice: true,
+        startDate: rawStart,
+        endDate: rawEnd,
+        durationDays,
+        ...(note ? { note } : {}),
+      },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+
+    await this.notifications.create({
+      organizationId: org.id,
+      userId: org.owner?.id,
+      type: 'billing.free_trial_assigned',
+      title: `Free Trial assigned (${startLabel} – ${endLabel})`,
+      body:
+        note ||
+        `Your workspace "${org.name}" has been granted a Free Trial from ${startLabel} to ${endLabel} (${durationDays} day${durationDays === 1 ? '' : 's'}) with no invoice or charge.`,
+      metadata: {
+        subscriptionId: subscription.id,
+        planCode: trialPlan.code,
+        startDate: rawStart,
+        endDate: rawEnd,
+        noInvoice: true,
+        href: `/dashboard/billing?org=${encodeURIComponent(org.id)}`,
+      },
+      sendEmail: false,
+    });
+
+    const recipient = org.billingEmail || org.owner?.email;
+    let emailResult: unknown = null;
+    if (body?.sendEmail !== false && recipient) {
+      emailResult = await this.emailService
+        .sendFreeTrialAssignedEmail({
+          to: recipient,
+          clientName: org.owner?.name,
+          organizationId: org.id,
+          organizationName: org.name,
+          startDateLabel: startLabel,
+          endDateLabel: endLabel,
+          durationDays,
+          note,
+        })
+        .catch((err) => ({ sent: false, message: (err as Error).message }));
+    }
+
+    return { subscription, emailResult, noInvoice: true };
+  }
+
+  @Post('subscriptions/:id/cancel')
+  @RequirePermissions('admin:write')
+  async cancelSubscriptionByAdmin(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Req() req: AuthedRequest,
+  ) {
+    const sub = await this.prisma.subscription.findUnique({
+      where: { id },
+      include: { plan: true, organization: { select: { id: true, name: true } } },
+    });
+    if (!sub) {
+      throw new AppError('NOT_FOUND', 'Subscription not found.', HttpStatus.NOT_FOUND);
+    }
+    const updated = await this.prisma.subscription.update({
+      where: { id: sub.id },
+      data: {
+        status: 'CANCELED',
+        autoRenew: false,
+        cancelAtPeriodEnd: false,
+        canceledAt: new Date(),
+      },
+      include: {
+        organization: { select: { id: true, name: true, billingEmail: true, owner: { select: { name: true, email: true } } } },
+        plan: true,
+      },
+    });
+    await this.audit.log({
+      actorId: auth.userId,
+      organizationId: sub.organizationId,
+      action: 'admin.subscription.canceled',
+      resourceType: 'Subscription',
+      resourceId: sub.id,
+      metadata: { planCode: sub.plan.code, previousStatus: sub.status },
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+    return { subscription: updated };
+  }
+
   @Get('payments')
   @RequirePermissions('admin:read')
   async listPayments() {

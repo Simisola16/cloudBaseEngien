@@ -970,6 +970,61 @@ export class EmailService {
     });
   }
 
+  async sendFreeTrialAssignedEmail(params: {
+    to: string;
+    clientName?: string;
+    organizationId?: string;
+    organizationName: string;
+    startDateLabel: string;
+    endDateLabel: string;
+    durationDays: number;
+    note?: string;
+  }): Promise<SendEmailResult> {
+    const greeting = params.clientName ? `Hi ${params.clientName}, ` : '';
+    const orgQuery = params.organizationId ? `?org=${encodeURIComponent(params.organizationId)}` : '';
+    const dashboardUrl = `${this.webUrl}/dashboard${orgQuery}`;
+
+    const rendered = this.renderExecutiveEmail({
+      preheader: `Your Free Trial for ${params.organizationName} is scheduled from ${params.startDateLabel} to ${params.endDateLabel} — no invoice or charge.`,
+      heading: 'Your Free Trial Is Ready',
+      intro: `${greeting}an administrator has assigned a complimentary Free Trial to your workspace "${params.organizationName}". No invoice has been generated and no payment card will be charged.`,
+      badge: {
+        label: 'Free Trial · No Invoice',
+        tone: 'green',
+      },
+      rows: [
+        { label: 'Workspace', value: params.organizationName },
+        { label: 'Plan', value: 'Database Orbit Free Trial' },
+        { label: 'Price', value: '$0.00 USD (No Invoice)', highlight: true },
+        { label: 'Trial Starts', value: params.startDateLabel },
+        { label: 'Trial Ends', value: params.endDateLabel },
+        { label: 'Duration', value: `${params.durationDays} day${params.durationDays === 1 ? '' : 's'}` },
+      ],
+      ...(params.note
+        ? {
+            callout: {
+              title: 'Note from Database Orbit Administration',
+              body: params.note,
+              tone: 'info' as const,
+            },
+          }
+        : {}),
+      cta: {
+        label: 'Open Your Workspace',
+        url: dashboardUrl,
+      },
+      secondaryNote: 'This Free Trial carries no invoice and will not auto-charge. Reach out anytime at support@databaseorbit.com.',
+      footerCategory: 'Free Trial Notification',
+    });
+
+    return this.send({
+      to: params.to,
+      subject: `Database Orbit — Your Free Trial (${params.startDateLabel} – ${params.endDateLabel})`,
+      channel: 'billing',
+      ...rendered,
+    });
+  }
+
   async sendAdminClientInquiryAlertEmail(params: {
     clientName: string;
     clientEmail: string;

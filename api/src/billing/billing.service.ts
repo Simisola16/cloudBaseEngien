@@ -950,9 +950,9 @@ export class BillingService {
         orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
       }),
       this.prisma.subscription.findFirst({
-        where: { organizationId },
+        where: { organizationId, status: { not: 'CANCELED' } },
         include: { plan: true, paymentMethod: true },
-        orderBy: { createdAt: 'desc' },
+        orderBy: { updatedAt: 'desc' },
       }),
     ]);
 
@@ -1000,6 +1000,7 @@ export class BillingService {
             planName: subscription.plan.name,
             status: subscription.status,
             interval: subscription.interval,
+            paymentProvider: subscription.paymentProvider,
             autoRenew: subscription.autoRenew && !subscription.cancelAtPeriodEnd && org.autoPayEnabled,
             cancelAtPeriodEnd: subscription.cancelAtPeriodEnd,
             currentPeriodStart: subscription.currentPeriodStart,
@@ -1041,8 +1042,12 @@ export class BillingService {
 
     if (typeof body.autoPayEnabled === 'boolean') {
       const activeSub = await this.prisma.subscription.findFirst({
-        where: { organizationId, status: { in: ['ACTIVE', 'TRIALING', 'PAST_DUE'] } },
-        orderBy: { createdAt: 'desc' },
+        where: {
+          organizationId,
+          status: { in: ['ACTIVE', 'PAST_DUE'] },
+          paymentProvider: { not: 'ADMIN_TRIAL' },
+        },
+        orderBy: { updatedAt: 'desc' },
       });
       if (activeSub) {
         await this.prisma.subscription.update({
