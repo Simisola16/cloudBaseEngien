@@ -34,6 +34,7 @@ export class VpsController {
       osCode: string;
       region: string;
       interval?: 'MONTHLY' | 'ANNUAL';
+      includeBackup?: boolean;
       label?: string;
       username?: string;
       rootPassword?: string;
@@ -47,6 +48,7 @@ export class VpsController {
       osCode: body?.osCode,
       region: body?.region,
       interval: body?.interval,
+      includeBackup: Boolean(body?.includeBackup),
       label: body?.label,
       username: body?.username,
       rootPassword: body?.rootPassword,
@@ -122,7 +124,7 @@ export class VpsController {
   async update(
     @CurrentAuth() auth: AuthContext,
     @Param('id') id: string,
-    @Body() body: { label?: string; autoRenew?: boolean },
+    @Body() body: { label?: string; autoRenew?: boolean; includeBackup?: boolean },
   ) {
     return this.vpsService.updateOrgInstance({
       organizationId: auth.organizationId!,
@@ -130,6 +132,7 @@ export class VpsController {
       id,
       label: body?.label,
       autoRenew: body?.autoRenew,
+      includeBackup: body?.includeBackup,
     });
   }
 

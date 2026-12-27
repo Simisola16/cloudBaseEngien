@@ -21,7 +21,7 @@ import { BillingService } from '../billing/billing.service';
 import { logger } from '../telemetry';
 
 const SUSPENDED_TERMINATE_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
-export const VPS_BACKUP_ADDON_PRICE_CENTS = 3000; // $30.00 USD / month per Cloud VPS
+export const VPS_BACKUP_ADDON_PRICE_CENTS = 100; // $1.00 USD / month per Cloud VPS
 
 export interface CreateVpsPlanPayload {
   code: string;
@@ -121,6 +121,21 @@ export class VpsService {
       windowsMonthlyPriceCents: plan.windowsMonthlyPriceCents,
       highlights: plan.highlights ?? [],
     };
+  }
+
+  private getInitialOrderChargeCents(vps: {
+    priceCents: number;
+    interval: string;
+    backupEnabled: boolean;
+    backupPriceCents: number;
+  }): { totalCents: number; backupChargeCents: number } {
+    const backupMonthly = vps.backupPriceCents || VPS_BACKUP_ADDON_PRICE_CENTS;
+    const backupChargeCents = vps.backupEnabled
+      ? vps.interval === 'ANNUAL'
+        ? backupMonthly * 12
+        : backupMonthly
+      : 0;
+    return { totalCents: vps.priceCents + backupChargeCents, backupChargeCents };
   }
 
   private serializeInstance(row: any) {
@@ -314,6 +329,7 @@ export class VpsService {
     osCode: string;
     region: string;
     interval?: 'MONTHLY' | 'ANNUAL';
+    includeBackup?: boolean;
     label?: string;
     username?: string;
     rootPassword?: string;
@@ -380,6 +396,7 @@ export class VpsService {
       encryptedPassword = this.appConfig.cipher.encryptJson({ password: params.rootPassword });
     }
 
+    const includeBackup = Boolean(params.includeBackup);
     const created = await this.prisma.vpsInstance.create({
       data: {
         organizationId: params.organizationId,
@@ -401,9 +418,14 @@ export class VpsService {
         estimatedCostCents,
         interval,
         autoRenew: true,
+        backupEnabled: includeBackup,
+        backupPriceCents: VPS_BACKUP_ADDON_PRICE_CENTS,
+        backupAutoRenew: includeBackup,
       },
       include: { plan: true },
     });
+
+    const { totalCents: initialChargeCents } = this.getInitialOrderChargeCents(created);
 
     await this.audit.log({
       actorId: params.actorId,
@@ -417,6 +439,8 @@ export class VpsService {
         region: regionDef.code,
         interval,
         priceCents,
+        includeBackup,
+        initialChargeCents,
         username: chosenUsername,
         customPasswordSet: Boolean(encryptedPassword),
       },
@@ -426,7 +450,7 @@ export class VpsService {
 
     return {
       ...this.serializeInstance(created),
-      amountCents: created.priceCents,
+      amountCents: initialChargeCents,
     };
   }
 
@@ -480,13 +504,15 @@ export class VpsService {
       );
     }
 
+    const { totalCents: orderAmountCents } = this.getInitialOrderChargeCents(vps);
     const nonce = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
     const customId = buildVpsCustomId(params.organizationId, vps.id, nonce);
     const cycleLabel = vps.interval === 'ANNUAL' ? 'Yearly USD' : 'Monthly USD';
-    const description = `Database Orbit VPS ${vps.plan.name} (${vps.osName} · ${cycleLabel})`;
+    const backupTag = vps.backupEnabled ? ' + Cloud Backup' : '';
+    const description = `Database Orbit VPS ${vps.plan.name}${backupTag} (${vps.osName} · ${cycleLabel})`;
 
     const order = await this.appConfig.paypal.createOrder({
-      amountCents: vps.priceCents,
+      amountCents: orderAmountCents,
       description,
       customId,
       vaultForRecurring: true,
@@ -503,12 +529,12 @@ export class VpsService {
       action: 'vps.paypal.order_created',
       resourceType: 'VpsInstance',
       resourceId: vps.id,
-      metadata: { orderId: order.id, amountCents: vps.priceCents },
+      metadata: { orderId: order.id, amountCents: orderAmountCents, includeBackup: vps.backupEnabled },
       ipAddress: params.ipAddress,
       requestId: params.requestId,
     });
 
-    return { orderId: order.id, amountCents: vps.priceCents, currency: 'USD' };
+    return { orderId: order.id, amountCents: orderAmountCents, currency: 'USD' };
   }
 
   async capturePayPalOrderForVps(organizationId: string, orderId: string, actorId?: string) {
@@ -545,8 +571,9 @@ export class VpsService {
     if (parsed.organizationId && parsed.organizationId !== organizationId) {
       throw new AppError('FORBIDDEN', 'Order does not belong to the active organization.', HttpStatus.FORBIDDEN);
     }
-    if (captured.amountCents < vps.priceCents) {
-      throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the required server price.', HttpStatus.PAYMENT_REQUIRED);
+    const { totalCents: requiredCents } = this.getInitialOrderChargeCents(vps);
+    if (captured.amountCents < requiredCents) {
+      throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the required server order total.', HttpStatus.PAYMENT_REQUIRED);
     }
 
     // Idempotency guard: if already captured/provisioned, return current state
@@ -568,13 +595,14 @@ export class VpsService {
     const vpsInterval = vps.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
     const vpsCycleLabel = vpsInterval === 'ANNUAL' ? 'Yearly (12 Months)' : 'Monthly';
     const periodEnd = new Date(now.getTime() + billingIntervalDurationMs(vpsInterval));
+    const withBackup = Boolean(vps.backupEnabled);
 
     const { savedPaymentMethodId } = await this.billingService.recordVerifiedVpsPayment({
       organizationId,
       actorId,
       vpsId: vps.id,
-      description: `Database Orbit VPS — ${vps.plan.name} (${vpsCycleLabel})`,
-      subtext: `${vps.label} · ${vps.osName} · ${vps.regionName} (${vps.plan.vcpu} vCPU, ${Math.round(vps.plan.ramMb / 1024)} GB RAM, ${vps.plan.diskGb} GB SSD)`,
+      description: `Database Orbit VPS — ${vps.plan.name}${withBackup ? ' + Automated Cloud Backup' : ''} (${vpsCycleLabel})`,
+      subtext: `${vps.label} · ${vps.osName} · ${vps.regionName} (${vps.plan.vcpu} vCPU, ${Math.round(vps.plan.ramMb / 1024)} GB RAM, ${vps.plan.diskGb} GB SSD${withBackup ? ' · Cloud Backup Included' : ''})`,
       orderId: captured.orderId,
       captureId: captured.captureId,
       customId: captured.customId ?? undefined,
@@ -609,6 +637,21 @@ export class VpsService {
         paymentRetryCount: 0,
         lastOrderId: captured.orderId,
         lastCaptureId: captured.captureId,
+        ...(withBackup
+          ? {
+              backupEnabled: true,
+              backupPriceCents: vps.backupPriceCents || VPS_BACKUP_ADDON_PRICE_CENTS,
+              backupPeriodStart: now,
+              backupPeriodEnd: periodEnd,
+              backupPurchasedAt: now,
+              backupAutoRenew: true,
+              backupCancelAtPeriodEnd: false,
+              backupLastOrderId: captured.orderId,
+              backupLastCaptureId: captured.captureId,
+              backupLastAutoChargeAt: now,
+              backupLastChargeError: null,
+            }
+          : {}),
         ...(savedPaymentMethodId ? { paymentMethodId: savedPaymentMethodId } : {}),
       },
       include: { plan: true },
@@ -674,12 +717,14 @@ export class VpsService {
     const idempotencyKey = `cb-vps-${vps.id.slice(-10)}-${nonce}`;
     const webUrl = this.appConfig.config.webPublicUrl.replace(/\/$/, '');
 
+    const { totalCents: chargeAmountCents } = this.getInitialOrderChargeCents(vps);
+    const withBackup = Boolean(vps.backupEnabled);
     const vpsInterval = vps.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
     const vpsCycleLabel = vpsInterval === 'ANNUAL' ? 'Yearly (12 Months)' : 'Monthly';
     const charged = await this.appConfig.paypal.chargeVaultedPaymentToken({
       vaultTokenId: pm.vaultTokenId,
-      amountCents: vps.priceCents,
-      description: `Database Orbit VPS ${vps.plan.name} (${vpsInterval === 'ANNUAL' ? 'Yearly USD' : 'Monthly USD'})`,
+      amountCents: chargeAmountCents,
+      description: `Database Orbit VPS ${vps.plan.name}${withBackup ? ' + Cloud Backup' : ''} (${vpsInterval === 'ANNUAL' ? 'Yearly USD' : 'Monthly USD'})`,
       customId,
       idempotencyKey,
       isSubsequentRenewal: true,
@@ -701,7 +746,7 @@ export class VpsService {
           requiresAction: true,
           orderId: charged.orderId,
           payerActionUrl: charged.payerActionUrl,
-          amountCents: vps.priceCents,
+          amountCents: chargeAmountCents,
         };
       }
       throw new AppError(
@@ -735,8 +780,8 @@ export class VpsService {
       organizationId: params.organizationId,
       actorId: params.actorId,
       vpsId: vps.id,
-      description: `Database Orbit VPS — ${vps.plan.name} (${vpsCycleLabel})`,
-      subtext: `${vps.label} · ${vps.osName} · ${vps.regionName} (${vps.plan.vcpu} vCPU, ${Math.round(vps.plan.ramMb / 1024)} GB RAM, ${vps.plan.diskGb} GB SSD)`,
+      description: `Database Orbit VPS — ${vps.plan.name}${withBackup ? ' + Automated Cloud Backup' : ''} (${vpsCycleLabel})`,
+      subtext: `${vps.label} · ${vps.osName} · ${vps.regionName} (${vps.plan.vcpu} vCPU, ${Math.round(vps.plan.ramMb / 1024)} GB RAM, ${vps.plan.diskGb} GB SSD${withBackup ? ' · Cloud Backup Included' : ''})`,
       orderId: charged.orderId,
       captureId: charged.captureId,
       customId,
@@ -760,6 +805,21 @@ export class VpsService {
         paymentMethodId: pm.id,
         lastOrderId: charged.orderId,
         lastCaptureId: charged.captureId,
+        ...(withBackup
+          ? {
+              backupEnabled: true,
+              backupPriceCents: vps.backupPriceCents || VPS_BACKUP_ADDON_PRICE_CENTS,
+              backupPeriodStart: now,
+              backupPeriodEnd: periodEnd,
+              backupPurchasedAt: now,
+              backupAutoRenew: true,
+              backupCancelAtPeriodEnd: false,
+              backupLastOrderId: charged.orderId,
+              backupLastCaptureId: charged.captureId,
+              backupLastAutoChargeAt: now,
+              backupLastChargeError: null,
+            }
+          : {}),
       },
     });
 
@@ -778,7 +838,7 @@ export class VpsService {
     };
   }
 
-  // ───────────────────────── Automated Cloud VPS Backup Add-on ($30/mo) ─────────────────────────
+  // ───────────────────────── Automated Cloud VPS Backup Add-on ($1/mo) ─────────────────────────
 
   async createPayPalOrderForBackupAddon(params: {
     organizationId: string;
@@ -875,7 +935,7 @@ export class VpsService {
       throw new AppError('FORBIDDEN', 'Order does not belong to the active organization.', HttpStatus.FORBIDDEN);
     }
     if (captured.amountCents < VPS_BACKUP_ADDON_PRICE_CENTS) {
-      throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the $30.00 backup price.', HttpStatus.PAYMENT_REQUIRED);
+      throw new AppError('PAYMENT_REQUIRED', 'Captured amount is less than the $1.00 backup price.', HttpStatus.PAYMENT_REQUIRED);
     }
 
     if (vps.backupLastCaptureId === captured.captureId || vps.backupEnabled) {
@@ -958,8 +1018,8 @@ export class VpsService {
         organizationId,
         userId: actorId ?? vps.createdById ?? undefined,
         type: 'vps.backup.activated',
-        title: `Automated Backup Protection activated for "${vps.label}"`,
-        body: `Your $30.00/mo Automated Cloud Backup subscription is active and listed in Active Subscriptions.`,
+        title: `Automated Cloud Backup activated for "${vps.label}"`,
+        body: `Your $1.00/mo Automated Cloud Backup subscription is active and listed in Active Subscriptions.`,
         metadata: { vpsId: vps.id, href: '/dashboard/backups' },
         sendEmail: false,
       })
@@ -968,7 +1028,7 @@ export class VpsService {
     void this.notifyAdminsInApp({
       type: 'admin.vps.backup',
       title: `Backup Add-on Purchased: ${vps.label}`,
-      body: `${vps.organization.name} activated Automated Cloud Backup ($30.00/mo) on "${vps.label}".`,
+      body: `${vps.organization.name} activated Automated Cloud Backup ($1.00/mo) on "${vps.label}".`,
       metadata: { vpsId: vps.id, href: '/admin/vps' },
     }).catch(() => {});
 
@@ -1137,8 +1197,8 @@ export class VpsService {
         organizationId: params.organizationId,
         userId: params.actorId,
         type: 'vps.backup.activated',
-        title: `Automated Backup Protection activated for "${vps.label}"`,
-        body: `Charged $30.00 USD on card ending in ${pm.last4}. Your Backup Protection subscription is now active.`,
+        title: `Automated Cloud Backup activated for "${vps.label}"`,
+        body: `Charged $1.00 USD on card ending in ${pm.last4}. Your Cloud Backup subscription is now active.`,
         metadata: { vpsId: vps.id, href: '/dashboard/backups' },
         sendEmail: false,
       })
@@ -1147,7 +1207,7 @@ export class VpsService {
     void this.notifyAdminsInApp({
       type: 'admin.vps.backup',
       title: `Backup Add-on Purchased: ${vps.label}`,
-      body: `${vps.organization.name} activated Automated Cloud Backup ($30.00/mo) on "${vps.label}".`,
+      body: `${vps.organization.name} activated Automated Cloud Backup ($1.00/mo) on "${vps.label}".`,
       metadata: { vpsId: vps.id, href: '/admin/vps' },
     }).catch(() => {});
 
@@ -1622,6 +1682,7 @@ export class VpsService {
     id: string;
     label?: string;
     autoRenew?: boolean;
+    includeBackup?: boolean;
   }) {
     const vps = await this.prisma.vpsInstance.findFirst({
       where: { id: params.id, organizationId: params.organizationId },
@@ -1635,12 +1696,21 @@ export class VpsService {
       throw new AppError('VALIDATION_FAILED', 'Server label must be at least 2 characters.', HttpStatus.BAD_REQUEST);
     }
 
+    const allowBackupDraftUpdate = params.includeBackup !== undefined && vps.status === 'PENDING_PAYMENT';
+
     const updated = await this.prisma.vpsInstance.update({
       where: { id: vps.id },
       data: {
         ...(cleanLabel !== undefined ? { label: cleanLabel } : {}),
         ...(params.autoRenew !== undefined
           ? { autoRenew: Boolean(params.autoRenew), ...(params.autoRenew ? { cancelAtPeriodEnd: false } : {}) }
+          : {}),
+        ...(allowBackupDraftUpdate
+          ? {
+              backupEnabled: Boolean(params.includeBackup),
+              backupPriceCents: VPS_BACKUP_ADDON_PRICE_CENTS,
+              backupAutoRenew: Boolean(params.includeBackup),
+            }
           : {}),
       },
       include: { plan: true },
@@ -1652,7 +1722,7 @@ export class VpsService {
       action: 'vps.updated',
       resourceType: 'VpsInstance',
       resourceId: vps.id,
-      metadata: { label: cleanLabel, autoRenew: params.autoRenew },
+      metadata: { label: cleanLabel, autoRenew: params.autoRenew, includeBackup: allowBackupDraftUpdate ? Boolean(params.includeBackup) : undefined },
     });
 
     return this.serializeInstance(updated);
@@ -2016,7 +2086,7 @@ export class VpsService {
       }
     }
 
-    // 4. End scheduled Backup Add-on cancellations & auto-renew active $30/mo Backup Add-ons
+    // 4. End scheduled Backup Add-on cancellations & auto-renew active $1/mo Backup Add-ons
     await this.prisma.vpsInstance.updateMany({
       where: {
         ...(organizationId ? { organizationId } : {}),

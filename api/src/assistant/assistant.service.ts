@@ -512,7 +512,7 @@ export class AssistantService {
         messages.push({
           id: ev.id,
           sender: 'agent',
-          authorName: typeof meta.replyAuthor === 'string' && meta.replyAuthor ? meta.replyAuthor : 'Database Orbit Agent',
+          authorName: 'Agent',
           body: text,
           createdAt: ev.createdAt.toISOString(),
         });

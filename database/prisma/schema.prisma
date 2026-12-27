@@ -1299,7 +1299,7 @@ model VpsInstance {
   lastOrderId        String?
   lastCaptureId      String?
   backupEnabled           Boolean        @default(false)
-  backupPriceCents        Int            @default(3000)
+  backupPriceCents        Int            @default(100)
   backupPeriodStart       DateTime?
   backupPeriodEnd         DateTime?
   backupAutoRenew         Boolean        @default(true)
