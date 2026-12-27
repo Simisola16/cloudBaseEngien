@@ -53,6 +53,19 @@ export class AssistantController {
     return this.assistant.requestHumanHandoff(body ?? {}, { authHeader, orgHeader });
   }
 
+  @Public()
+  @Get('assistant/agent-chat/:token')
+  async getGuestAgentChat(@Param('token') token: string) {
+    return this.assistant.getGuestAgentChat(token);
+  }
+
+  @Public()
+  @Post('assistant/agent-chat/:token/messages')
+  @HttpCode(HttpStatus.OK)
+  async postGuestAgentChatMessage(@Param('token') token: string, @Body() body: { message?: string }) {
+    return this.assistant.postGuestAgentChatMessage(token, body ?? {});
+  }
+
   @ApiBearerAuth()
   @RequireRoles(UserRole.PLATFORM_ADMIN, UserRole.SUPER_ADMIN)
   @RequirePermissions('admin:read')

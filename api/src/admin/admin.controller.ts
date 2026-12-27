@@ -1765,7 +1765,11 @@ export class AdminController {
     const lead = await this.prisma.contactSalesLead.findUnique({ where: { id } });
     if (!lead) throw new AppError('NOT_FOUND', 'Inquiry not found.', HttpStatus.NOT_FOUND);
     const replies = await this.prisma.auditLog.findMany({
-      where: { action: 'admin.lead.replied', resourceType: 'ContactSalesLead', resourceId: id },
+      where: {
+        action: { in: ['admin.lead.replied', 'guest.lead.message'] },
+        resourceType: 'ContactSalesLead',
+        resourceId: id,
+      },
       orderBy: { createdAt: 'asc' },
     });
     return { ...lead, replies };

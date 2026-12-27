@@ -1,5 +1,5 @@
 import { Injectable, HttpStatus } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'crypto';
 import { verifyAccessToken } from '@cloudbase/auth';
 import {
   ASSISTANT_STARTER_PROMPTS,
@@ -441,6 +441,156 @@ export class AssistantService {
       kind: 'guest_email' as const,
       email: cleanEmail,
       leadId: lead.id,
+      guestChatToken: this.signGuestChatToken(lead.id),
+    };
+  }
+
+  private signGuestChatToken(leadId: string): string {
+    const sig = createHmac('sha256', this.appConfig.config.authSecret)
+      .update(`guest-agent-chat:${leadId}`)
+      .digest('base64url');
+    return `${leadId}.${sig}`;
+  }
+
+  private verifyGuestChatToken(token: string): string {
+    const raw = String(token ?? '').trim();
+    const dot = raw.lastIndexOf('.');
+    if (dot <= 0) {
+      throw new AppError('UNAUTHORIZED', 'Invalid agent chat session token.', HttpStatus.UNAUTHORIZED);
+    }
+    const leadId = raw.slice(0, dot);
+    const providedSig = raw.slice(dot + 1);
+    const expectedSig = createHmac('sha256', this.appConfig.config.authSecret)
+      .update(`guest-agent-chat:${leadId}`)
+      .digest('base64url');
+    const a = Buffer.from(providedSig);
+    const b = Buffer.from(expectedSig);
+    if (a.length !== b.length || !timingSafeEqual(a, b)) {
+      throw new AppError('UNAUTHORIZED', 'Invalid agent chat session token.', HttpStatus.UNAUTHORIZED);
+    }
+    return leadId;
+  }
+
+  async getGuestAgentChat(token: string) {
+    const leadId = this.verifyGuestChatToken(token);
+    const lead = await this.prisma.contactSalesLead.findUnique({ where: { id: leadId } });
+    if (!lead) {
+      throw new AppError('NOT_FOUND', 'Agent chat session not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const events = await this.prisma.auditLog.findMany({
+      where: {
+        action: { in: ['admin.lead.replied', 'guest.lead.message'] },
+        resourceType: 'ContactSalesLead',
+        resourceId: lead.id,
+      },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const initialBody = lead.message.split(/\s*---\s*Recent Orbito Conversation\s*---\s*/i)[0]?.trim() || lead.message;
+    const messages: Array<{
+      id: string;
+      sender: 'client' | 'agent';
+      authorName: string;
+      body: string;
+      createdAt: string;
+    }> = [
+      {
+        id: `lead-init-${lead.id}`,
+        sender: 'client',
+        authorName: lead.name || 'You',
+        body: initialBody,
+        createdAt: lead.createdAt.toISOString(),
+      },
+    ];
+
+    for (const ev of events) {
+      const meta = (ev.metadata ?? {}) as Record<string, unknown>;
+      const text = typeof meta.message === 'string' ? meta.message.trim() : '';
+      if (!text) continue;
+      if (ev.action === 'admin.lead.replied') {
+        messages.push({
+          id: ev.id,
+          sender: 'agent',
+          authorName: typeof meta.replyAuthor === 'string' && meta.replyAuthor ? meta.replyAuthor : 'Database Orbit Agent',
+          body: text,
+          createdAt: ev.createdAt.toISOString(),
+        });
+      } else if (ev.action === 'guest.lead.message') {
+        messages.push({
+          id: ev.id,
+          sender: 'client',
+          authorName: lead.name || 'You',
+          body: text,
+          createdAt: ev.createdAt.toISOString(),
+        });
+      }
+    }
+
+    return {
+      leadId: lead.id,
+      email: lead.email,
+      name: lead.name,
+      status: lead.status,
+      messages,
+    };
+  }
+
+  async postGuestAgentChatMessage(token: string, body: { message?: string }) {
+    const leadId = this.verifyGuestChatToken(token);
+    const lead = await this.prisma.contactSalesLead.findUnique({ where: { id: leadId } });
+    if (!lead) {
+      throw new AppError('NOT_FOUND', 'Agent chat session not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const cleanMessage = sanitizePlainText(body?.message ?? '', 3000);
+    if (!cleanMessage) {
+      throw new AppError('VALIDATION_FAILED', 'Please enter a message.', HttpStatus.BAD_REQUEST);
+    }
+
+    const created = await this.prisma.auditLog.create({
+      data: {
+        action: 'guest.lead.message',
+        resourceType: 'ContactSalesLead',
+        resourceId: lead.id,
+        metadata: {
+          email: lead.email,
+          senderName: lead.name,
+          message: cleanMessage,
+        } as never,
+      },
+    });
+
+    if (lead.status !== 'NEW') {
+      await this.prisma.contactSalesLead.update({
+        where: { id: lead.id },
+        data: { status: 'NEW' },
+      });
+    }
+
+    void this.emailService
+      .sendAdminClientInquiryAlertEmail({
+        clientName: lead.name,
+        clientEmail: lead.email,
+        company: 'Live Agent Chat Follow-Up (Guest)',
+        teamSize: 'Guest Visitor',
+        message: cleanMessage,
+      })
+      .catch(() => {});
+
+    void this.notifyAdminsInApp({
+      type: 'admin.lead.created',
+      title: `Live chat message from ${lead.email}`,
+      body: `${lead.name} (${lead.email}): ${cleanMessage.slice(0, 180)}`,
+      metadata: { leadId: lead.id, href: `/admin/support?tab=leads&lead=${encodeURIComponent(lead.id)}` },
+    }).catch(() => {});
+
+    return {
+      id: created.id,
+      sender: 'client' as const,
+      authorName: lead.name || 'You',
+      body: cleanMessage,
+      createdAt: created.createdAt.toISOString(),
     };
   }
 
