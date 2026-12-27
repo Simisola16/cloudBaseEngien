@@ -1298,6 +1298,17 @@ model VpsInstance {
   provisionAttempts  Int            @default(0)
   lastOrderId        String?
   lastCaptureId      String?
+  backupEnabled           Boolean        @default(false)
+  backupPriceCents        Int            @default(3000)
+  backupPeriodStart       DateTime?
+  backupPeriodEnd         DateTime?
+  backupAutoRenew         Boolean        @default(true)
+  backupCancelAtPeriodEnd Boolean        @default(false)
+  backupPurchasedAt       DateTime?
+  backupLastOrderId       String?
+  backupLastCaptureId     String?
+  backupLastAutoChargeAt  DateTime?
+  backupLastChargeError   String?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 

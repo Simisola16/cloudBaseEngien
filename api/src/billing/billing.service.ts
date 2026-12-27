@@ -724,6 +724,7 @@ export class BillingService {
     periodStart: Date;
     periodEnd: Date;
     ledgerIdempotencyKey?: string;
+    invoicePrefix?: string;
     card?: {
       vaultTokenId?: string | null;
       providerCustomerId?: string | null;
@@ -756,8 +757,9 @@ export class BillingService {
       savedPaymentMethodId = pm.id;
     }
 
+    const prefix = params.invoicePrefix || 'DO-VPS';
     const externalInvoiceId = `pp_vps_inv_${params.captureId}`;
-    const invoiceNumber = `DO-VPS-${params.captureId.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()}`;
+    const invoiceNumber = `${prefix}-${params.captureId.replace(/[^A-Za-z0-9]/g, '').slice(-8).toUpperCase()}`;
 
     const invoice = await this.prisma.invoice.upsert({
       where: { externalInvoiceId },
@@ -1419,7 +1421,7 @@ export class BillingService {
       ? `Database Orbit ${plan.name} Plan (${interval} Subscription)`
       : 'Database Orbit Infrastructure Subscription';
     let lineSubtext =
-      entParts.length > 0 ? entParts.join(' · ') : 'Managed cloud database & server infrastructure';
+      entParts.length > 0 ? entParts.join(' · ') : 'Cloud VPS & infrastructure services';
 
     if (!plan) {
       const ledgerEntry = await this.prisma.billingLedgerEntry.findFirst({

@@ -28,7 +28,16 @@ export class VpsController {
   @RequirePermissions('billing:write')
   async createOrder(
     @CurrentAuth() auth: AuthContext,
-    @Body() body: { planCode: string; osCode: string; region: string; label?: string; username?: string; rootPassword?: string },
+    @Body()
+    body: {
+      planCode: string;
+      osCode: string;
+      region: string;
+      interval?: 'MONTHLY' | 'ANNUAL';
+      label?: string;
+      username?: string;
+      rootPassword?: string;
+    },
     @Req() req: AuthedRequest,
   ) {
     return this.vpsService.createDraftOrder({
@@ -37,6 +46,7 @@ export class VpsController {
       planCode: body?.planCode,
       osCode: body?.osCode,
       region: body?.region,
+      interval: body?.interval,
       label: body?.label,
       username: body?.username,
       rootPassword: body?.rootPassword,
@@ -52,6 +62,15 @@ export class VpsController {
   @HttpCode(HttpStatus.OK)
   async capturePayPalOrder(@CurrentAuth() auth: AuthContext, @Param('orderId') orderId: string) {
     return this.vpsService.capturePayPalOrderForVps(auth.organizationId!, orderId, auth.userId);
+  }
+
+  @ApiBearerAuth()
+  @Post('backup-addon/paypal/orders/:orderId/capture')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async captureBackupAddonPayPalOrder(@CurrentAuth() auth: AuthContext, @Param('orderId') orderId: string) {
+    return this.vpsService.capturePayPalOrderForBackupAddon(auth.organizationId!, orderId, auth.userId);
   }
 
   @ApiBearerAuth()
@@ -172,6 +191,56 @@ export class VpsController {
       actorId: auth.userId,
       vpsId: id,
       paymentMethodId: body?.paymentMethodId,
+    });
+  }
+
+  @ApiBearerAuth()
+  @Post(':id/backup-addon/paypal-order')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async createBackupAddonPayPalOrder(@CurrentAuth() auth: AuthContext, @Param('id') id: string, @Req() req: AuthedRequest) {
+    return this.vpsService.createPayPalOrderForBackupAddon({
+      organizationId: auth.organizationId!,
+      actorId: auth.userId,
+      vpsId: id,
+      ipAddress: req.ip,
+      requestId: req.requestId,
+    });
+  }
+
+  @ApiBearerAuth()
+  @Post(':id/backup-addon/charge-saved-card')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  @HttpCode(HttpStatus.OK)
+  async chargeSavedCardForBackupAddon(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { paymentMethodId?: string },
+  ) {
+    return this.vpsService.chargeSavedCardForBackupAddon({
+      organizationId: auth.organizationId!,
+      actorId: auth.userId,
+      vpsId: id,
+      paymentMethodId: body?.paymentMethodId,
+    });
+  }
+
+  @ApiBearerAuth()
+  @Patch(':id/backup-addon')
+  @RequireOrg()
+  @RequirePermissions('billing:write')
+  async updateBackupAddon(
+    @CurrentAuth() auth: AuthContext,
+    @Param('id') id: string,
+    @Body() body: { autoRenew?: boolean; cancelAtPeriodEnd?: boolean },
+  ) {
+    return this.vpsService.updateBackupAddon({
+      organizationId: auth.organizationId!,
+      actorId: auth.userId,
+      vpsId: id,
+      autoRenew: body?.autoRenew,
+      cancelAtPeriodEnd: body?.cancelAtPeriodEnd,
     });
   }
 }

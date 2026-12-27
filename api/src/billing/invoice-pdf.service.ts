@@ -112,7 +112,7 @@ export class InvoicePdfService {
         .fillColor('#A8B3C5')
         .font('Helvetica')
         .fontSize(8)
-        .text('MANAGED CLOUD DATABASE & BACKEND INFRASTRUCTURE', marginX + 54, 56, {
+        .text('CLOUD VPS & INFRASTRUCTURE PLATFORM', marginX + 54, 56, {
           characterSpacing: 0.7,
           lineBreak: false,
         });
