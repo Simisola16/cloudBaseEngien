@@ -268,6 +268,19 @@ export class AssistantService {
     };
   }
 
+  private cleanTranscriptLine(raw: string, maxLen = 280): string {
+    const plain = sanitizePlainText(String(raw ?? ''), 1200)
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .replace(/`([^`]+)`/g, '$1')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (plain.length <= maxLen) return plain;
+    const sliced = plain.slice(0, maxLen);
+    const lastSpace = sliced.lastIndexOf(' ');
+    return `${(lastSpace > maxLen * 0.6 ? sliced.slice(0, lastSpace) : sliced).trim()}…`;
+  }
+
   async requestHumanHandoff(
     input: {
       email?: string;
@@ -279,12 +292,20 @@ export class AssistantService {
   ) {
     const authed = await this.resolveOptionalUser(opts?.authHeader, opts?.orgHeader);
     const cleanMessage = sanitizePlainText(input?.message ?? '', 3000);
-    const transcriptSummary = Array.isArray(input?.transcript)
-      ? input.transcript
-          .slice(-8)
-          .map((m) => `${m.role === 'user' ? 'Visitor' : ORBITO_NAME}: ${sanitizePlainText(String(m.text ?? ''), 400)}`)
-          .join('\n')
-      : '';
+    const cleanedTurns: string[] = [];
+    if (Array.isArray(input?.transcript)) {
+      let lastOrbitoText = '';
+      for (const m of input.transcript.slice(-8)) {
+        const isUser = m.role === 'user';
+        const lineText = this.cleanTranscriptLine(String(m.text ?? ''), isUser ? 400 : 280);
+        if (!lineText) continue;
+        // Skip duplicate consecutive boilerplate assistant greetings
+        if (!isUser && lineText === lastOrbitoText) continue;
+        if (!isUser) lastOrbitoText = lineText;
+        cleanedTurns.push(`${isUser ? 'Client' : ORBITO_NAME}: ${lineText}`);
+      }
+    }
+    const transcriptSummary = cleanedTurns.join('\n');
 
     const fullBody = [
       cleanMessage || 'Requested live human assistance via Orbito AI.',

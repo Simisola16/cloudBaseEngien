@@ -35,6 +35,12 @@ export interface EmailBadge {
   tone: 'blue' | 'green' | 'amber' | 'red' | 'slate';
 }
 
+export interface EmailTranscriptTurn {
+  speaker: string;
+  isAssistant?: boolean;
+  text: string;
+}
+
 export interface EmailLayoutOptions {
   preheader: string;
   heading: string;
@@ -43,6 +49,7 @@ export interface EmailLayoutOptions {
   rows?: Array<{ label: string; value: string; highlight?: boolean; monospace?: boolean }>;
   bodyParagraphs?: string[];
   callout?: { title: string; body: string; tone?: 'info' | 'warning' | 'danger' | 'success' };
+  transcript?: { title?: string; turns: EmailTranscriptTurn[] };
   cta?: { label: string; url: string };
   secondaryNote?: string;
   footerCategory?: string;
@@ -55,6 +62,66 @@ function escapeHtml(raw: string): string {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+function formatHtmlLines(raw: string): string {
+  return escapeHtml(raw).replace(/\r?\n/g, '<br />');
+}
+
+function stripMarkdownPlain(raw: string): string {
+  return String(raw ?? '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|$)/g, '$1$2')
+    .replace(/\s+\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+function splitClientMessageAndTranscript(rawMessage: string): {
+  primaryMessage: string;
+  turns: EmailTranscriptTurn[];
+} {
+  const markerRe = /\s*---\s*Recent Orbito Conversation\s*---\s*/i;
+  const parts = String(rawMessage ?? '').split(markerRe);
+  const primaryMessage = (parts[0] ?? '').trim() || String(rawMessage ?? '').trim();
+  if (parts.length < 2 || !parts[1]?.trim()) {
+    return { primaryMessage, turns: [] };
+  }
+
+  const transcriptRaw = parts.slice(1).join('\n').trim();
+  // Support both newline-separated turns and legacy single-line flattened transcripts
+  const turnSplitRe = /(?:^|\n|\s+)(?=(?:Visitor|Client|Customer|User|Orbito)\s*:)/gi;
+  const chunks = transcriptRaw
+    .split(turnSplitRe)
+    .map((c) => c.trim())
+    .filter(Boolean);
+
+  const turns: EmailTranscriptTurn[] = [];
+  for (const chunk of chunks) {
+    const match = /^(Visitor|Client|Customer|User|Orbito)\s*:\s*([\s\S]+)$/i.exec(chunk);
+    if (match) {
+      const rawSpeaker = match[1].toLowerCase();
+      const isAssistant = rawSpeaker === 'orbito';
+      const cleanedText = stripMarkdownPlain(match[2]);
+      if (!cleanedText) continue;
+      // Avoid repeating identical consecutive assistant greetings
+      const prev = turns[turns.length - 1];
+      if (isAssistant && prev?.isAssistant && prev.text === cleanedText) continue;
+      turns.push({
+        speaker: isAssistant ? 'Orbito AI' : 'Client',
+        isAssistant,
+        text: cleanedText,
+      });
+    } else if (turns.length > 0) {
+      turns[turns.length - 1].text = `${turns[turns.length - 1].text}\n${stripMarkdownPlain(chunk)}`.trim();
+    } else {
+      turns.push({ speaker: 'Transcript', isAssistant: false, text: stripMarkdownPlain(chunk) });
+    }
+  }
+
+  return { primaryMessage, turns };
 }
 
 function sanitizeHeader(raw: string): string {
@@ -179,16 +246,45 @@ export class EmailService {
     const calloutHtml = opts.callout
       ? (() => {
           const st = CALLOUT_STYLES[opts.callout.tone ?? 'info'];
-          return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${st.bg};border:1px solid ${st.border};border-radius:8px;margin:0 0 24px;">
+          return `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:${st.bg};border:1px solid ${st.border};border-radius:8px;margin:0 0 22px;">
             <tr>
-              <td style="padding:14px 18px;">
-                <div style="font-size:12px;font-weight:700;color:${st.title};letter-spacing:0.03em;text-transform:uppercase;margin-bottom:4px;">${escapeHtml(opts.callout.title)}</div>
-                <div style="font-size:13px;line-height:1.55;color:${st.text};">${escapeHtml(opts.callout.body)}</div>
+              <td style="padding:16px 18px;">
+                <div style="font-size:11px;font-weight:700;color:${st.title};letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">${escapeHtml(opts.callout.title)}</div>
+                <div style="font-size:14px;line-height:1.65;color:${st.text};word-break:break-word;">${formatHtmlLines(opts.callout.body)}</div>
               </td>
             </tr>
           </table>`;
         })()
       : '';
+
+    const transcriptHtml =
+      opts.transcript && opts.transcript.turns.length > 0
+        ? `<table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:8px;margin:0 0 24px;overflow:hidden;">
+            <tr>
+              <td style="padding:11px 16px;background:#F1F5F9;border-bottom:1px solid #E2E8F0;">
+                <span style="font-size:11px;font-weight:700;color:#475569;letter-spacing:0.06em;text-transform:uppercase;">${escapeHtml(opts.transcript.title || 'Orbito AI Conversation Context')}</span>
+                <span style="font-size:11px;color:#64748B;margin-left:6px;">(${opts.transcript.turns.length} message${opts.transcript.turns.length === 1 ? '' : 's'})</span>
+              </td>
+            </tr>
+            ${opts.transcript.turns
+              .map((turn, idx) => {
+                const isLast = idx === opts.transcript!.turns.length - 1;
+                const border = isLast ? '' : 'border-bottom:1px solid #E2E8F0;';
+                const rowBg = turn.isAssistant ? '#FFFFFF' : '#F8FAFC';
+                const badgeBg = turn.isAssistant ? '#DBEAFE' : '#E2E8F0';
+                const badgeColor = turn.isAssistant ? '#1D4ED8' : '#334155';
+                return `<tr>
+                  <td style="padding:12px 16px;${border}background:${rowBg};">
+                    <div style="margin-bottom:5px;">
+                      <span style="display:inline-block;background:${badgeBg};color:${badgeColor};font-size:10px;font-weight:700;padding:2px 7px;border-radius:4px;letter-spacing:0.05em;text-transform:uppercase;">${escapeHtml(turn.speaker)}</span>
+                    </div>
+                    <div style="font-size:13px;line-height:1.6;color:#334155;word-break:break-word;">${formatHtmlLines(turn.text)}</div>
+                  </td>
+                </tr>`;
+              })
+              .join('')}
+          </table>`
+        : '';
 
     const ctaHtml = opts.cta
       ? `<table role="presentation" cellspacing="0" cellpadding="0" style="margin:0 0 22px;">
@@ -229,7 +325,7 @@ export class EmailService {
                 <tr>
                   <td style="vertical-align:middle;">
                     <div style="font-size:19px;font-weight:700;color:#FFFFFF;letter-spacing:-0.02em;">Database <span style="color:#55A6FF;">Orbit</span></div>
-                    <div style="font-size:10px;color:#A8B3C5;margin-top:4px;letter-spacing:0.08em;text-transform:uppercase;">Managed Cloud Database Infrastructure</div>
+                    <div style="font-size:10px;color:#A8B3C5;margin-top:4px;letter-spacing:0.08em;text-transform:uppercase;">Cloud VPS &amp; Infrastructure Platform</div>
                   </td>
                   <td align="right" style="vertical-align:middle;">
                     ${badgeHtml}
@@ -245,6 +341,7 @@ export class EmailService {
               ${rowsHtml}
               ${paragraphsHtml}
               ${calloutHtml}
+              ${transcriptHtml}
               ${ctaHtml}
               ${secondaryNoteHtml}
             </td>
@@ -254,7 +351,7 @@ export class EmailService {
               <table role="presentation" width="100%" cellspacing="0" cellpadding="0">
                 <tr>
                   <td style="font-size:11px;line-height:1.6;color:#64748B;">
-                    <strong style="color:#334155;">Database Orbit</strong> &middot; Managed Cloud Database Infrastructure<br />
+                    <strong style="color:#334155;">Database Orbit</strong> &middot; Cloud VPS &amp; Infrastructure Platform<br />
                     ${escapeHtml(opts.footerCategory || 'Transactional platform notification')} &middot;
                     <a href="https://databaseorbit.com" style="color:#3978F6;text-decoration:none;">databaseorbit.com</a> &middot;
                     <a href="mailto:support@databaseorbit.com" style="color:#3978F6;text-decoration:none;">support@databaseorbit.com</a><br />
@@ -292,6 +389,13 @@ export class EmailService {
     }
     if (opts.callout) {
       textLines.push(`[${opts.callout.title}]`, opts.callout.body, '');
+    }
+    if (opts.transcript && opts.transcript.turns.length > 0) {
+      textLines.push(`[${opts.transcript.title || 'Orbito AI Conversation Context'}]`);
+      for (const t of opts.transcript.turns) {
+        textLines.push(`${t.speaker}: ${t.text}`);
+      }
+      textLines.push('');
     }
     if (opts.cta) {
       textLines.push(`${opts.cta.label}: ${opts.cta.url}`, '');
@@ -874,6 +978,7 @@ export class EmailService {
     message: string;
   }): Promise<SendEmailResult> {
     const recipients = this.adminRecipients;
+    const { primaryMessage, turns } = splitClientMessageAndTranscript(params.message);
     const rendered = this.renderExecutiveEmail({
       preheader: `New client inquiry from ${params.clientName} (${params.company}).`,
       heading: 'New Client Inquiry Received',
@@ -887,9 +992,12 @@ export class EmailService {
       ],
       callout: {
         title: 'Client Message',
-        body: params.message.slice(0, 3500),
+        body: primaryMessage.slice(0, 2500),
         tone: 'info',
       },
+      ...(turns.length > 0
+        ? { transcript: { title: 'Orbito AI Conversation Context', turns } }
+        : {}),
       cta: { label: 'Reply to Client in Admin Console', url: `${this.webUrl}/admin/support?tab=leads` },
       secondaryNote: 'You can reply directly from the Admin Support & Inquiries console (the client will receive a branded email automatically).',
       footerCategory: 'Admin Operations Alert',
@@ -916,6 +1024,7 @@ export class EmailService {
   }): Promise<SendEmailResult> {
     const recipients = this.adminRecipients;
     const shortId = params.ticketId.slice(-8).toUpperCase();
+    const { primaryMessage, turns } = splitClientMessageAndTranscript(params.message);
     const rendered = this.renderExecutiveEmail({
       preheader: params.isReply
         ? `Client reply on ticket #${shortId} from ${params.clientName}.`
@@ -937,10 +1046,13 @@ export class EmailService {
       ],
       callout: {
         title: 'Client Message',
-        body: params.message.slice(0, 3500),
+        body: primaryMessage.slice(0, 2500),
         tone: 'info',
       },
-      cta: { label: 'Open & Reply in Admin Console', url: `${this.webUrl}/admin/support` },
+      ...(turns.length > 0
+        ? { transcript: { title: 'Orbito AI Conversation Context', turns } }
+        : {}),
+      cta: { label: 'Open & Reply in Admin Console', url: `${this.webUrl}/admin/support?ticket=${encodeURIComponent(params.ticketId)}` },
       secondaryNote: 'Replying from the Admin Support Console automatically emails the client and updates the ticket timeline.',
       footerCategory: 'Admin Operations Alert',
     });

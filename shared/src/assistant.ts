@@ -682,7 +682,93 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
       'How do I connect to my VPS via SSH or Windows RDP?',
     ],
   },
+  {
+    id: 'account-email-change',
+    category: 'Account & Security',
+    title: 'Changing Your Account or Billing Email',
+    keywords: [
+      'change email',
+      'chage email',
+      'update email',
+      'new email',
+      'edit email',
+      'account email',
+      'login email',
+      'billing email',
+      'invoice email',
+      'email address',
+      'switch email',
+    ],
+    answer:
+      'There are two email addresses on your **Database Orbit** account:\n\n' +
+      '1. **Billing & PDF Invoice Email (Self-Service):** Go to **Dashboard → Payment Settings** (`/dashboard/payment-settings`), update the **Billing & PDF Invoice Email** field, and click **Save**. All future paid PDF receipts will go to that address immediately.\n' +
+      '2. **Primary Login Email Address:** For account security, changing your sign-in email requires quick verification by our support team. Ask me to **talk to a human** right now (or open a ticket in `/dashboard/support`) with your desired new email address, and our team will update it for you.',
+    sources: [
+      { title: 'Payment Settings', href: '/dashboard/payment-settings' },
+      { title: 'Support Center', href: '/dashboard/support' },
+    ],
+    followUps: [
+      'I want to talk to a human',
+      'How do I reset my password?',
+      'How do I secure my account with Google Authenticator?',
+    ],
+  },
 ];
+
+const STOP_WORDS = new Set([
+  'how',
+  'are',
+  'you',
+  'can',
+  'could',
+  'would',
+  'should',
+  'the',
+  'for',
+  'and',
+  'with',
+  'this',
+  'that',
+  'what',
+  'from',
+  'your',
+  'have',
+  'has',
+  'want',
+  'need',
+  'does',
+  'did',
+  'will',
+  'please',
+  'just',
+  'some',
+  'about',
+  'into',
+  'here',
+  'there',
+  'they',
+  'them',
+  'then',
+  'than',
+  'been',
+  'being',
+  'were',
+  'was',
+  'my',
+  'me',
+  'we',
+  'our',
+  'is',
+  'it',
+  'in',
+  'on',
+  'to',
+  'of',
+  'at',
+  'by',
+  'do',
+  'be',
+]);
 
 const SYNONYMS: Record<string, string[]> = {
   orbito: ['assistant', 'ai', 'bot'],
@@ -720,6 +806,11 @@ const SYNONYMS: Record<string, string[]> = {
   help: ['troubleshoot', 'error', 'support', 'orbito'],
   human: ['support', 'agent', 'person', 'contact'],
   refund: ['refunds', 'cancel', 'billing', 'dispute'],
+  chage: ['change', 'update', 'edit'],
+  emial: ['email', 'email address'],
+  email: ['email address', 'account email', 'billing email'],
+  pasword: ['password', 'reset'],
+  acount: ['account', 'profile'],
 };
 
 function tokenize(text: string): string[] {
@@ -727,7 +818,7 @@ function tokenize(text: string): string[] {
     .toLowerCase()
     .replace(/[^a-z0-9\s.-]/g, ' ')
     .split(/\s+/)
-    .filter((w) => w.length >= 2);
+    .filter((w) => w.length >= 2 && !STOP_WORDS.has(w));
   const expanded = new Set<string>(raw);
   for (const word of raw) {
     const syns = SYNONYMS[word];
@@ -778,10 +869,45 @@ export function queryTrainedKnowledge(
     };
   }
 
-  // 2. Friendly greetings
+  // 2. Friendly greetings & conversational small talk
+  if (
+    /^(how\s+are\s+you(\s+doing)?|how'?s\s+it\s+going|how\s+do\s+you\s+do|what'?s\s+up|whats\s+up|how\s+are\s+things)\b[!.?\s]*$/i.test(
+      normalizedQuery,
+    )
+  ) {
+    return {
+      reply:
+        "I'm doing great — thanks for asking! I'm **Orbito**, your **Database Orbit** AI assistant.\n\n" +
+        'How can I help you today? You can ask me about **Cloud VPS plans & pricing**, **Linux or Windows servers**, **billing & invoices**, or **account settings** — or ask to **speak with a human** anytime.',
+      confidence: 1,
+      mode: 'trained-local',
+      sources: [
+        { title: 'Cloud VPS Plans', href: '/vps' },
+        { title: 'Pricing', href: '/pricing' },
+      ],
+      suggestedFollowUps: ASSISTANT_STARTER_PROMPTS.slice(0, 4),
+      matchedTopics: ['Welcome'],
+    };
+  }
+
+  if (/^(thanks|thank\s+you|thx|ty|appreciate\s+it|ok|okay|cool|great|awesome|bye|goodbye)\b[!.?\s]*$/i.test(normalizedQuery)) {
+    return {
+      reply:
+        "You're very welcome! Let me know if there is anything else I can help you with on **Database Orbit**, or ask to **talk to a human** anytime.",
+      confidence: 1,
+      mode: 'trained-local',
+      sources: [{ title: 'Cloud VPS Plans', href: '/vps' }],
+      suggestedFollowUps: [
+        'Show Cloud VPS plans & USD pricing',
+        'I want to talk to a human',
+      ],
+      matchedTopics: ['Welcome'],
+    };
+  }
+
   if (
     !normalizedQuery ||
-    /^(hi|hello|hey|yo|sup|greetings|good morning|good afternoon|good evening|thanks|thank you)\b[!.?\s]*$/.test(
+    /^(hi|hello|hey|yo|sup|greetings|good\s+morning|good\s+afternoon|good\s+evening)\b[!.?\s]*$/i.test(
       normalizedQuery,
     )
   ) {
