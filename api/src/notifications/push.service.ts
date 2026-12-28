@@ -295,7 +295,7 @@ export class PushService {
       where: { userId, readAt: null, type: { startsWith: 'admin.' } },
     });
     return this.sendToUser(userId, {
-      title: 'Orbit Support Desk Connected',
+      title: 'Orbit Connected',
       body: 'Push notifications are active on this device. Incoming client chats and tickets will alert you instantly.',
       url: '/admin/support?test=1',
       tag: `orbit-test-${Date.now()}`,
