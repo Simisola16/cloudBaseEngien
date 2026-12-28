@@ -4,12 +4,13 @@ import type { Response } from 'express';
 import { UserRole } from '@cloudbase/shared';
 import {
   CurrentAuth,
+  Public,
   RequirePermissions,
   RequireRoles,
   type AuthContext,
   type AuthedRequest,
 } from '../common/auth.guard';
-import { PresenceService, type HeartbeatInput } from './presence.service';
+import { PresenceService, type HeartbeatInput, type VisitorHeartbeatInput } from './presence.service';
 
 @ApiTags('Presence & Real-Time Locations')
 @ApiBearerAuth()
@@ -29,6 +30,17 @@ export class PresenceController {
       return { ok: true, skipped: true };
     }
     return this.presence.recordHeartbeat(auth.userId, auth.sessionId, body ?? {}, {
+      ip: req.ip,
+      userAgent: req.header('user-agent'),
+      headers: req.headers,
+    });
+  }
+
+  @Public()
+  @Post('presence/visitor-heartbeat')
+  @HttpCode(HttpStatus.OK)
+  async visitorHeartbeat(@Body() body: VisitorHeartbeatInput, @Req() req: AuthedRequest) {
+    return this.presence.recordVisitorHeartbeat(body ?? {}, {
       ip: req.ip,
       userAgent: req.header('user-agent'),
       headers: req.headers,

@@ -332,6 +332,9 @@ model Session {
   countryCode      String?
   region           String?
   city             String?
+  district         String?
+  postalCode       String?
+  isp              String?
   latitude         Float?
   longitude        Float?
   timezone         String?
@@ -1339,4 +1342,37 @@ model AdminPushSubscription {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, updatedAt])
+}
+
+model WebsiteVisitor {
+  id              String   @id @default(cuid())
+  visitorId       String   @unique
+  ipAddress       String?
+  country         String?
+  countryCode     String?
+  region          String?
+  city            String?
+  district        String?
+  postalCode      String?
+  isp             String?
+  latitude        Float?
+  longitude       Float?
+  timezone        String?
+  locationSource  String?
+  accuracyMeters  Float?
+  currentPath     String?
+  landingPath     String?
+  referrer        String?
+  pageViews       Int      @default(1)
+  userAgent       String?
+  screenSize      String?
+  language        String?
+  linkedUserId    String?
+  firstSeenAt     DateTime @default(now())
+  lastHeartbeatAt DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([lastHeartbeatAt])
+  @@index([countryCode])
+  @@index([linkedUserId])
 }
