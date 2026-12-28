@@ -12,6 +12,8 @@ import { AuditService } from './audit/audit.service';
 import { AuditController } from './audit/audit.controller';
 import { NotificationsService } from './notifications/notifications.service';
 import { NotificationsController } from './notifications/notifications.controller';
+import { PushService } from './notifications/push.service';
+import { PushController } from './notifications/push.controller';
 import { EmailService } from './notifications/email.service';
 import { InvoicePdfService } from './billing/invoice-pdf.service';
 import { AuthService } from './auth/auth.service';
@@ -67,6 +69,7 @@ import { VpsAdminController } from './vps/vps-admin.controller';
     MonitoringController,
     SupportController,
     NotificationsController,
+    PushController,
     AuditController,
     AdminController,
     AssistantController,
@@ -80,6 +83,7 @@ import { VpsAdminController } from './vps/vps-admin.controller';
     QueueService,
     ProviderRuntimeService,
     AuditService,
+    PushService,
     NotificationsService,
     EmailService,
     InvoicePdfService,

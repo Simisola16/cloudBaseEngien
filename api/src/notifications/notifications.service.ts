@@ -1,12 +1,14 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { PrismaService } from '../common/prisma.service';
 import { EmailService } from './email.service';
+import { PushService } from './push.service';
 
 @Injectable()
 export class NotificationsService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly emailService: EmailService,
+    @Optional() private readonly pushService?: PushService,
   ) {}
 
   async create(input: {
@@ -32,6 +34,34 @@ export class NotificationsService {
 
     if (input.sendEmail !== false && this.emailService.isConfigured) {
       void this.deliverEmailForNotification(input).catch(() => {});
+    }
+
+    // Automatically deliver native phone Web Push notifications for Admin Support & Operations alerts
+    if (this.pushService && input.userId && input.type.startsWith('admin.')) {
+      const targetUserId = input.userId;
+      const href =
+        typeof input.metadata?.href === 'string' && input.metadata.href.startsWith('/')
+          ? input.metadata.href
+          : '/admin/support';
+      const tag =
+        typeof input.metadata?.ticketId === 'string'
+          ? `ticket-${input.metadata.ticketId}`
+          : typeof input.metadata?.leadId === 'string'
+            ? `lead-${input.metadata.leadId}`
+            : input.type;
+      void this.prisma.notification
+        .count({ where: { userId: targetUserId, readAt: null, type: { startsWith: 'admin.' } } })
+        .then((unreadCount) =>
+          this.pushService!.sendToUser(targetUserId, {
+            title: input.title,
+            body: input.body || 'Open Orbit Support Desk to view and reply.',
+            url: href,
+            tag,
+            type: input.type,
+            unreadCount,
+          }),
+        )
+        .catch(() => {});
     }
 
     return notification;

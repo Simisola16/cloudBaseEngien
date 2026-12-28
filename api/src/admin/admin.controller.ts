@@ -1878,6 +1878,11 @@ export class AdminController {
         organization: { select: { name: true } },
         createdBy: { select: { name: true, email: true } },
         assignedTo: { select: { id: true, name: true } },
+        messages: {
+          orderBy: { createdAt: 'desc' },
+          take: 1,
+          select: { body: true, createdAt: true, isInternal: true, author: { select: { role: true } } },
+        },
       },
       orderBy: { updatedAt: 'desc' },
       take: 100,
