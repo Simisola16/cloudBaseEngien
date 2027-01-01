@@ -385,8 +385,8 @@ async function seedPlans(): Promise<void> {
               : {}),
             ...(hadLegacyCode || (!hasOrbitCloud && orbitDefaults.length > 0)
               ? {
-                  providerMappings: (hasOrbitCloud ? normalized : [...orbitDefaults, ...normalized]) as never,
-                }
+                providerMappings: (hasOrbitCloud ? normalized : [...orbitDefaults, ...normalized]) as never,
+              }
               : {}),
           },
         });
@@ -852,7 +852,7 @@ async function seedVpsPlans(): Promise<void> {
     {
       code: 'vps-core-14',
       name: 'Cloud Core 14',
-      description: '14 CPU Cores, 14 GB RAM, 1,200 GB SSD, and 300 Mbps speed for demanding workloads.',
+      description: '14 CPU Cores, 14 GB RAM, 1200 GB SSD, and 300 Mbps speed for demanding workloads.',
       contaboProductId: 'V155',
       vcpu: 14,
       ramMb: 14336,
@@ -863,7 +863,7 @@ async function seedVpsPlans(): Promise<void> {
       estimatedCostCents: 1524,
       estimatedWindowsCostCents: 4884,
       highlights: [
-        '14 CPU Cores · 14 GB RAM · 1,200 GB SSD',
+        '14 CPU Cores · 14 GB RAM · 1200 GB SSD',
         '300 Mbps Unmetered Network · Dedicated IPv4',
         'Full Linux SSH or Windows RDP Administrator access',
         'Self-service Start, Stop, Reboot & OS Reinstall',
@@ -873,7 +873,7 @@ async function seedVpsPlans(): Promise<void> {
     {
       code: 'vps-core-16',
       name: 'Cloud Core 16',
-      description: '16 CPU Cores, 40 GB RAM, 1,200 GB SSD, and 500 Mbps speed for production apps and remote teams.',
+      description: '16 CPU Cores, 40 GB RAM, 1200 GB SSD, and 500 Mbps speed for production apps and remote teams.',
       contaboProductId: 'V156',
       vcpu: 16,
       ramMb: 40960,
@@ -884,7 +884,7 @@ async function seedVpsPlans(): Promise<void> {
       estimatedCostCents: 2592,
       estimatedWindowsCostCents: 7392,
       highlights: [
-        '16 CPU Cores · 40 GB RAM · 1,200 GB SSD',
+        '16 CPU Cores · 40 GB RAM · 1200 GB SSD',
         '500 Mbps Unmetered Network · Dedicated IPv4',
         'Full Linux SSH or Windows RDP Administrator access',
         'Instant PDF invoicing & automated monthly billing',
@@ -894,7 +894,7 @@ async function seedVpsPlans(): Promise<void> {
     {
       code: 'vps-pro-16',
       name: 'Cloud Pro 16',
-      description: '16 CPU Cores, 60 GB RAM, 1,800 GB SSD, and 750 Mbps high-throughput compute.',
+      description: '16 CPU Cores, 60 GB RAM, 1800 GB SSD, and 750 Mbps high-throughput compute.',
       contaboProductId: 'V157',
       vcpu: 16,
       ramMb: 61440,
@@ -905,7 +905,7 @@ async function seedVpsPlans(): Promise<void> {
       estimatedCostCents: 3840,
       estimatedWindowsCostCents: 10240,
       highlights: [
-        '16 CPU Cores · 60 GB RAM · 1,800 GB SSD',
+        '16 CPU Cores · 60 GB RAM · 1800 GB SSD',
         '750 Mbps Unmetered Network · Dedicated IPv4',
         'Full Linux SSH or Windows RDP Administrator access',
         'Priority support & full lifecycle power controls',
@@ -915,7 +915,7 @@ async function seedVpsPlans(): Promise<void> {
     {
       code: 'vps-ultra-16',
       name: 'Cloud Ultra 16',
-      description: 'Flagship 16 CPU Cores, 64 GB RAM, 1,800 GB SSD, and 900 Mbps enterprise cloud server.',
+      description: 'Flagship 16 CPU Cores, 64 GB RAM, 1800 GB SSD, and 900 Mbps enterprise cloud server.',
       contaboProductId: 'V157',
       vcpu: 16,
       ramMb: 65536,
@@ -926,7 +926,7 @@ async function seedVpsPlans(): Promise<void> {
       estimatedCostCents: 3840,
       estimatedWindowsCostCents: 10240,
       highlights: [
-        '16 CPU Cores · 64 GB RAM · 1,800 GB SSD',
+        '16 CPU Cores · 64 GB RAM · 1800 GB SSD',
         '900 Mbps Unmetered Network · Dedicated IPv4',
         'Full Linux SSH or Windows RDP Administrator access',
         'Priority engineering support & automated monthly billing',
