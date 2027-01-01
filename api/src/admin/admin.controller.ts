@@ -24,6 +24,7 @@ import { BillingService } from '../billing/billing.service';
 import { EmailService } from '../notifications/email.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ProvisioningService } from '../provisioning/provisioning.service';
+import { VpsService } from '../vps/vps.service';
 
 @ApiTags('Admin')
 @ApiBearerAuth()
@@ -40,6 +41,7 @@ export class AdminController {
     private readonly emailService: EmailService,
     private readonly notifications: NotificationsService,
     private readonly provisioning: ProvisioningService,
+    private readonly vpsService: VpsService,
   ) {}
 
   // ────────────────────────── Overview ──────────────────────────
@@ -1473,6 +1475,16 @@ export class AdminController {
       endDate: string;
       note?: string;
       sendEmail?: boolean;
+      /** Optional Cloud VPS to deploy for the trial; auto-bills the default saved card when the trial ends. */
+      vps?: {
+        planCode: string;
+        osCode: string;
+        region: string;
+        interval?: 'MONTHLY' | 'ANNUAL';
+        label?: string;
+        username?: string;
+        rootPassword?: string;
+      };
     },
     @Req() req: AuthedRequest,
   ) {
@@ -1505,6 +1517,25 @@ export class AdminController {
     }
 
     const note = body?.note ? sanitizePlainText(body.note, 1500) : undefined;
+
+    // Deploy the chosen trial VPS first so any validation/provisioning error aborts before the trial is recorded.
+    const trialVps = body?.vps?.planCode
+      ? await this.vpsService.createAdminTrialServer({
+          actorId: auth.userId,
+          organizationId: org.id,
+          planCode: String(body.vps.planCode).trim(),
+          osCode: String(body.vps.osCode ?? '').trim(),
+          region: String(body.vps.region ?? '').trim(),
+          interval: body.vps.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY',
+          label: body.vps.label,
+          username: body.vps.username,
+          rootPassword: body.vps.rootPassword,
+          trialStart: startAt,
+          trialEnd: endAt,
+          ipAddress: req.ip,
+          requestId: req.requestId,
+        })
+      : null;
 
     let trialPlan = await this.prisma.subscriptionPlan.findUnique({ where: { code: 'free-trial' } });
     if (!trialPlan) {
@@ -1598,6 +1629,15 @@ export class AdminController {
     const startLabel = startAt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' });
     const endLabel = endAt.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: '2-digit', timeZone: 'UTC' });
 
+    const autoBillingSentence = trialVps
+      ? ` Your Free Trial includes a Cloud VPS (${trialVps.vps.plan.name} · ${trialVps.vps.os.name}). When the trial ends on ${endLabel}, ${
+          trialVps.autoBilling.hasSavedCard
+            ? `your saved ${trialVps.autoBilling.cardBrand ?? 'card'} ending in ${trialVps.autoBilling.cardLast4 ?? '****'} will be charged $${(trialVps.autoBilling.priceCents / 100).toFixed(2)} USD per ${trialVps.autoBilling.interval === 'ANNUAL' ? 'year' : 'month'} automatically to keep your server running`
+            : `please add a payment card in Payment Settings so $${(trialVps.autoBilling.priceCents / 100).toFixed(2)} USD per ${trialVps.autoBilling.interval === 'ANNUAL' ? 'year' : 'month'} can be charged automatically to keep your server running`
+        }. You can cancel the server anytime before then.`
+      : '';
+    const emailNote = trialVps ? `${note ? `${note}\n\n` : ''}${autoBillingSentence.trim()}` : note;
+
     await this.audit.log({
       actorId: auth.userId,
       organizationId: org.id,
@@ -1624,7 +1664,7 @@ export class AdminController {
       title: `Free Trial assigned (${startLabel} – ${endLabel})`,
       body:
         note ||
-        `Your workspace "${org.name}" has been granted a Free Trial from ${startLabel} to ${endLabel} (${durationDays} day${durationDays === 1 ? '' : 's'}) with no invoice or charge.`,
+        `Your workspace "${org.name}" has been granted a Free Trial from ${startLabel} to ${endLabel} (${durationDays} day${durationDays === 1 ? '' : 's'}) with no invoice or charge.${autoBillingSentence}`,
       metadata: {
         subscriptionId: subscription.id,
         planCode: trialPlan.code,
@@ -1648,12 +1688,12 @@ export class AdminController {
           startDateLabel: startLabel,
           endDateLabel: endLabel,
           durationDays,
-          note,
+          note: emailNote,
         })
         .catch((err) => ({ sent: false, message: (err as Error).message }));
     }
 
-    return { subscription, emailResult, noInvoice: true };
+    return { subscription, emailResult, noInvoice: true, vps: trialVps?.vps ?? null, autoBilling: trialVps?.autoBilling ?? null };
   }
 
   @Post('subscriptions/:id/cancel')

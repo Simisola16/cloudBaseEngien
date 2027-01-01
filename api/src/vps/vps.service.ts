@@ -176,6 +176,11 @@ export class VpsService {
       pastDueSince: row.pastDueSince ? new Date(row.pastDueSince).toISOString() : null,
       suspendedAt: row.suspendedAt ? new Date(row.suspendedAt).toISOString() : null,
       lastChargeError: row.lastChargeError ?? null,
+      trial: {
+        active: Boolean(row.isTrial),
+        startedAt: row.trialStartedAt ? new Date(row.trialStartedAt).toISOString() : null,
+        endsAt: row.trialEndsAt ? new Date(row.trialEndsAt).toISOString() : null,
+      },
       backup: {
         enabled: Boolean(row.backupEnabled),
         priceCents: row.backupPriceCents ?? VPS_BACKUP_ADDON_PRICE_CENTS,
@@ -451,6 +456,168 @@ export class VpsService {
     return {
       ...this.serializeInstance(created),
       amountCents: initialChargeCents,
+    };
+  }
+
+  /**
+   * Admin-granted Free Trial server. Deploys a real Cloud VPS immediately on the chosen plan at $0 with no
+   * invoice. When `trialEnd` is reached, `runVpsRenewalCycle` automatically charges the organization's
+   * default saved card the full plan price and converts the server into a normal paid subscription.
+   */
+  async createAdminTrialServer(params: {
+    actorId: string;
+    organizationId: string;
+    planCode: string;
+    osCode: string;
+    region: string;
+    interval?: 'MONTHLY' | 'ANNUAL';
+    label?: string;
+    username?: string;
+    rootPassword?: string;
+    trialStart: Date;
+    trialEnd: Date;
+    ipAddress?: string;
+    requestId?: string;
+  }) {
+    if (!this.isUpstreamConfigured) {
+      throw new AppError(
+        'SERVICE_UNAVAILABLE',
+        'Cloud VPS deployment is not configured on this platform yet.',
+        HttpStatus.SERVICE_UNAVAILABLE,
+      );
+    }
+    const org = await this.prisma.organization.findUnique({
+      where: { id: params.organizationId },
+      include: { owner: { select: { id: true, name: true, email: true } } },
+    });
+    if (!org || org.deletedAt) {
+      throw new AppError('NOT_FOUND', 'Client organization not found.', HttpStatus.NOT_FOUND);
+    }
+
+    const plan = await this.prisma.vpsPlan.findUnique({ where: { code: params.planCode } });
+    if (!plan || !plan.isActive) {
+      throw new AppError('NOT_FOUND', 'Selected VPS plan was not found or is inactive.', HttpStatus.NOT_FOUND);
+    }
+    const osDef = CURATED_VPS_OPERATING_SYSTEMS.find((o) => o.code === params.osCode);
+    if (!osDef) {
+      throw new AppError('VALIDATION_FAILED', `Unsupported operating system "${params.osCode}".`, HttpStatus.BAD_REQUEST);
+    }
+    if (osDef.family === 'WINDOWS' && (plan.windowsMonthlyPriceCents == null || plan.windowsMonthlyPriceCents <= 0)) {
+      throw new AppError('VALIDATION_FAILED', `Windows Server is not offered on "${plan.name}".`, HttpStatus.BAD_REQUEST);
+    }
+    const regionDef = CONTABO_VPS_REGIONS.find(
+      (r) => r.code.toLowerCase() === String(params.region ?? '').trim().toLowerCase(),
+    );
+    if (!regionDef) {
+      throw new AppError('VALIDATION_FAILED', `Unsupported region "${params.region}".`, HttpStatus.BAD_REQUEST);
+    }
+
+    const now = new Date();
+    if (!(params.trialEnd.getTime() > now.getTime())) {
+      throw new AppError(
+        'VALIDATION_FAILED',
+        'Free Trial end date must be in the future to deploy a trial server.',
+        HttpStatus.BAD_REQUEST,
+      );
+    }
+
+    const interval: 'MONTHLY' | 'ANNUAL' = params.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
+    const monthlyPriceCents = osDef.family === 'WINDOWS' ? plan.windowsMonthlyPriceCents! : plan.monthlyPriceCents;
+    const priceCents = interval === 'ANNUAL' ? monthlyPriceCents * 12 : monthlyPriceCents;
+    const monthlyCostCents =
+      osDef.family === 'WINDOWS' ? (plan.estimatedWindowsCostCents ?? plan.estimatedCostCents) : plan.estimatedCostCents;
+    const estimatedCostCents = interval === 'ANNUAL' ? monthlyCostCents * 12 : monthlyCostCents;
+    const cleanLabel = sanitizePlainText(params.label ?? '', 60) || `${plan.name} (${regionDef.code.toUpperCase()})`;
+    const hostname = toSafeHostname(cleanLabel);
+
+    const chosenUsername = params.username?.trim() ? params.username.trim().toLowerCase() : 'administrator';
+    const userErr = validateVpsUsername(chosenUsername);
+    if (userErr) {
+      throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
+    }
+    let encryptedPassword: string | null = null;
+    if (params.rootPassword && params.rootPassword.length > 0) {
+      const pwError = validateVpsRootPassword(params.rootPassword);
+      if (pwError) {
+        throw new AppError('VALIDATION_FAILED', pwError, HttpStatus.BAD_REQUEST);
+      }
+      encryptedPassword = this.appConfig.cipher.encryptJson({ password: params.rootPassword });
+    }
+
+    const trialStartedAt = params.trialStart.getTime() <= now.getTime() ? params.trialStart : now;
+    const created = await this.prisma.vpsInstance.create({
+      data: {
+        organizationId: org.id,
+        planId: plan.id,
+        createdById: org.owner?.id ?? null,
+        label: cleanLabel,
+        hostname,
+        osCode: osDef.code,
+        osName: osDef.name,
+        osFamily: osDef.family,
+        regionCode: regionDef.code,
+        regionName: regionDef.name,
+        status: 'PENDING_PAYMENT',
+        statusMessage: 'Deploying your Free Trial server…',
+        adminUsername: chosenUsername,
+        connectPort: osDef.family === 'WINDOWS' ? 3389 : 22,
+        encryptedPassword,
+        priceCents,
+        estimatedCostCents,
+        paidAmountCents: 0,
+        interval,
+        autoRenew: true,
+        currentPeriodStart: trialStartedAt,
+        currentPeriodEnd: params.trialEnd,
+        isTrial: true,
+        trialStartedAt,
+        trialEndsAt: params.trialEnd,
+        trialGrantedById: params.actorId,
+        backupEnabled: false,
+        backupAutoRenew: false,
+      },
+      include: { plan: true },
+    });
+
+    await this.audit.log({
+      actorId: params.actorId,
+      organizationId: org.id,
+      action: 'vps.trial_server.created',
+      resourceType: 'VpsInstance',
+      resourceId: created.id,
+      metadata: {
+        planCode: plan.code,
+        osCode: osDef.code,
+        region: regionDef.code,
+        interval,
+        priceCents,
+        trialEndsAt: params.trialEnd.toISOString(),
+        noInvoice: true,
+        autoBillsOnTrialEnd: true,
+      },
+      ipAddress: params.ipAddress,
+      requestId: params.requestId,
+    });
+
+    const provisioned = await this.provisionOnContabo(created.id);
+
+    const card = await this.prisma.paymentMethod.findFirst({
+      where: { organizationId: org.id, status: 'ACTIVE', autoChargeReady: true, vaultTokenId: { not: null } },
+      orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+      select: { brand: true, last4: true },
+    });
+
+    return {
+      vps: this.serializeInstance(provisioned),
+      autoBilling: {
+        priceCents,
+        interval,
+        billingStartsAt: params.trialEnd.toISOString(),
+        hasSavedCard: Boolean(card),
+        cardBrand: card?.brand ?? null,
+        cardLast4: card?.last4 ?? null,
+        autoPayEnabled: Boolean(org.autoPayEnabled),
+      },
     };
   }
 
@@ -1909,6 +2076,62 @@ export class VpsService {
       }
     }
 
+    // 2b. Free Trial servers ending within 3 days → remind the client (auto-billing date + card status)
+    const trialReminderCutoff = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
+    const endingTrials = await this.prisma.vpsInstance.findMany({
+      where: {
+        ...(organizationId ? { organizationId } : {}),
+        isTrial: true,
+        status: { in: ['ACTIVE', 'STOPPED'] },
+        cancelAtPeriodEnd: false,
+        trialReminderSentAt: null,
+        trialEndsAt: { gt: now, lte: trialReminderCutoff },
+      },
+      include: {
+        plan: true,
+        organization: {
+          include: {
+            paymentMethods: {
+              where: { status: 'ACTIVE', autoChargeReady: true, vaultTokenId: { not: null } },
+              orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }],
+              take: 1,
+            },
+          },
+        },
+      },
+      take: 30,
+    });
+    for (const vps of endingTrials) {
+      try {
+        const card = vps.organization.paymentMethods[0];
+        const endLabel = (vps.trialEndsAt ?? now).toLocaleDateString('en-US', {
+          year: 'numeric',
+          month: 'short',
+          day: '2-digit',
+          timeZone: 'UTC',
+        });
+        const cycleLabel = vps.interval === 'ANNUAL' ? 'year' : 'month';
+        await this.notifications
+          .create({
+            organizationId: vps.organizationId,
+            userId: vps.createdById ?? undefined,
+            type: 'vps.trial_ending',
+            title: `Free Trial for "${vps.label}" ends ${endLabel}`,
+            body: card
+              ? `Your Free Trial ends on ${endLabel}. Your ${card.brand} card ending in ${card.last4} will be charged $${(vps.priceCents / 100).toFixed(2)} USD per ${cycleLabel} automatically to keep your server running. Cancel the server before then if you do not want to continue.`
+              : `Your Free Trial ends on ${endLabel}, but no saved payment card was found. Add a card in Payment Settings before then — otherwise your server ($${(vps.priceCents / 100).toFixed(2)} USD per ${cycleLabel}) will be suspended.`,
+            metadata: {
+              vpsId: vps.id,
+              href: card ? `/dashboard/vps/${encodeURIComponent(vps.id)}` : '/dashboard/payment-settings',
+            },
+          })
+          .catch(() => {});
+        await this.prisma.vpsInstance.update({ where: { id: vps.id }, data: { trialReminderSentAt: now } });
+      } catch (err) {
+        logger.warn({ vpsId: vps.id, err: (err as Error).message }, 'Failed sending Free Trial ending reminder');
+      }
+    }
+
     // 3. Auto-renew ACTIVE/STOPPED VPS instances due within 60 seconds
     if (!this.appConfig.paypal.isConfigured) return summary;
 
@@ -1939,7 +2162,9 @@ export class VpsService {
     summary.checked = dueList.length;
 
     for (const vps of dueList) {
-      if (!vps.organization.autoPayEnabled) continue;
+      // Free Trial servers always go through billing/dunning when the trial ends, even if auto-pay is off,
+      // so an expired trial can never stay online for free.
+      if (!vps.organization.autoPayEnabled && !vps.isTrial) continue;
 
       const pm =
         (vps.paymentMethod?.status === 'ACTIVE' && vps.paymentMethod.vaultTokenId ? vps.paymentMethod : null) ??
@@ -1956,8 +2181,15 @@ export class VpsService {
       if (alreadyCharged) continue;
 
       try {
+        if (vps.isTrial && !vps.organization.autoPayEnabled) {
+          throw new Error('Auto-pay is turned off, so the Free Trial could not convert to a paid server.');
+        }
         if (!pm?.vaultTokenId) {
-          throw new Error('No saved payment card available for VPS renewal.');
+          throw new Error(
+            vps.isTrial
+              ? 'No saved payment card on file to continue after the Free Trial.'
+              : 'No saved payment card available for VPS renewal.',
+          );
         }
         const vpsInterval = vps.interval === 'ANNUAL' ? 'ANNUAL' : 'MONTHLY';
         const vpsCycleLabel = vpsInterval === 'ANNUAL' ? 'Yearly (12 Months)' : 'Monthly';
@@ -1982,7 +2214,9 @@ export class VpsService {
         await this.billingService.recordVerifiedVpsPayment({
           organizationId: vps.organizationId,
           vpsId: vps.id,
-          description: `Database Orbit VPS — ${vps.plan.name} Renewal (${vpsCycleLabel})`,
+          description: vps.isTrial
+            ? `Database Orbit VPS — ${vps.plan.name} First Payment After Free Trial (${vpsCycleLabel})`
+            : `Database Orbit VPS — ${vps.plan.name} Renewal (${vpsCycleLabel})`,
           subtext: `${vps.label} · ${vps.osName} · ${vps.regionName}`,
           orderId: charged.orderId,
           captureId: charged.captureId,
@@ -2001,6 +2235,7 @@ export class VpsService {
             currentPeriodStart: now,
             currentPeriodEnd: nextEnd,
             lastAutoChargeAt: charged.paidAt,
+            isTrial: false,
             lastChargeError: null,
             pastDueSince: null,
             paymentRetryCount: 0,
@@ -2013,8 +2248,12 @@ export class VpsService {
             organizationId: vps.organizationId,
             userId: vps.createdById ?? undefined,
             type: 'vps.renewed',
-            title: `Server "${vps.label}" renewed`,
-            body: `${vpsCycleLabel} renewal ($${(charged.amountCents / 100).toFixed(2)} USD) succeeded on card ending in ${pm.last4}.`,
+            title: vps.isTrial
+              ? `Free Trial ended — "${vps.label}" is now a paid server`
+              : `Server "${vps.label}" renewed`,
+            body: vps.isTrial
+              ? `Your Free Trial ended and the first ${vpsCycleLabel.toLowerCase()} payment ($${(charged.amountCents / 100).toFixed(2)} USD) was charged to card ending in ${pm.last4}. Your server stays online and renews automatically.`
+              : `${vpsCycleLabel} renewal ($${(charged.amountCents / 100).toFixed(2)} USD) succeeded on card ending in ${pm.last4}.`,
             metadata: { vpsId: vps.id, href: `/dashboard/vps/${encodeURIComponent(vps.id)}` },
             sendEmail: false,
           })

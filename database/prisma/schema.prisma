@@ -1313,6 +1313,13 @@ model VpsInstance {
   backupLastCaptureId     String?
   backupLastAutoChargeAt  DateTime?
   backupLastChargeError   String?
+  /// Admin-granted Free Trial server: deployed immediately at $0 with no invoice, then the default
+  /// saved card is auto-charged the full plan price when `trialEndsAt` is reached.
+  isTrial                 Boolean        @default(false)
+  trialStartedAt          DateTime?
+  trialEndsAt             DateTime?
+  trialReminderSentAt     DateTime?
+  trialGrantedById        String?
   createdAt          DateTime       @default(now())
   updatedAt          DateTime       @updatedAt
 
