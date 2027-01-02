@@ -4,6 +4,7 @@ import {
   mapPlanToContaboProductId,
   mapRegionToContabo,
   resolveCatalogRegionFromContabo,
+  sanitizeContaboDisplayName,
   validateVpsRootPassword,
   validateVpsUsername,
 } from '../adapters/contabo.client';
@@ -274,5 +275,75 @@ describe('ContaboClient', () => {
       mainIp: '85.190.236.27',
       status: 'running',
     });
+  });
+
+  it('sanitizes disallowed characters in Contabo displayName and surfaces array 400 error details', async () => {
+    expect(sanitizeContaboDisplayName('do-nyzrrqku-IFRS/QR-CODE')).toBe('do-nyzrrqku-IFRS-QR-CODE');
+    expect(sanitizeContaboDisplayName('do-12345678-Cloud Core 4 (UK)')).toBe('do-12345678-Cloud Core 4 -UK');
+
+    const sentBodies: any[] = [];
+    const fetchFn = jest.fn(async (input: any, init?: RequestInit) => {
+      const url = String(input);
+      if (url.includes('openid-connect/token')) {
+        return mockResponse(200, { access_token: 'ctb-token', expires_in: 300 });
+      }
+      if (url.endsWith('/secrets')) {
+        return mockResponse(201, { data: [{ secretId: 777 }] });
+      }
+      if (url.endsWith('/compute/instances') && init?.method === 'POST') {
+        const parsed = JSON.parse(String(init.body));
+        sentBodies.push(parsed);
+        if (parsed.displayName === 'trigger-400') {
+          return mockResponse(400, {
+            statusCode: 400,
+            message: ['Only numbers, letters, spaces and - allowed.'],
+          });
+        }
+        return mockResponse(201, {
+          data: [
+            {
+              instanceId: 999888,
+              displayName: parsed.displayName,
+              productId: parsed.productId,
+              region: 'UK',
+              imageId: parsed.imageId,
+              status: 'running',
+              ipConfig: { v4: { ip: '85.190.236.50' } },
+              defaultUser: 'admin',
+            },
+          ],
+        });
+      }
+      return mockResponse(200, { data: [] });
+    });
+
+    const client = new ContaboClient({
+      clientId: 'cid',
+      clientSecret: 'csec',
+      apiUser: 'ops@example.com',
+      apiPassword: 'apipassword',
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const created = await client.createInstance({
+      region: 'UK',
+      productId: 'V154',
+      imageId: 'img-ubuntu-24',
+      displayName: 'do-nyzrrqku-IFRS/QR-CODE',
+      hostname: 'ifrs-qr-code',
+      osFamily: 'LINUX',
+    });
+    expect(sentBodies[0].displayName).toBe('do-nyzrrqku-IFRS-QR-CODE');
+    expect(created.defaultUser).toBe('admin');
+
+    await expect(
+      client.createInstance({
+        region: 'UK',
+        productId: 'V154',
+        imageId: 'img-ubuntu-24',
+        displayName: 'trigger-400',
+        osFamily: 'LINUX',
+      }),
+    ).rejects.toThrow('Only numbers, letters, spaces and - allowed.');
   });
 });

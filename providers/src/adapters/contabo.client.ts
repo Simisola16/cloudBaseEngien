@@ -221,6 +221,19 @@ export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): 
   return 'V153';
 }
 
+/** Contabo displayName strictly allows letters, numbers, spaces, and hyphens (-), max 64 chars. */
+export function sanitizeContaboDisplayName(raw: string): string {
+  const cleaned = raw
+    .replace(/[^a-zA-Z0-9 -]+/g, '-')
+    .replace(/\s+/g, ' ')
+    .replace(/-{2,}/g, '-')
+    .trim()
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 64)
+    .trim();
+  return cleaned || 'database-orbit-vps';
+}
+
 export function buildWhiteLabelLinuxUserData(
   hostname?: string,
   customUsername?: string,
@@ -581,7 +594,11 @@ export class ContaboClient {
       }
 
       if (!res.ok) {
+        const arrayMsg = Array.isArray(json.message)
+          ? json.message.map((m) => String(m ?? '').trim()).filter(Boolean).join('; ')
+          : '';
         const msg =
+          arrayMsg ||
           (typeof json.message === 'string' && json.message) ||
           (typeof json.error === 'string' && json.error) ||
           `Contabo API returned HTTP ${res.status}`;
@@ -782,7 +799,7 @@ export class ContaboClient {
         productId: params.productId,
         region: mapRegionToContabo(params.region),
         period: 1,
-        displayName: params.displayName.slice(0, 64),
+        displayName: sanitizeContaboDisplayName(params.displayName),
         rootPassword: secretId,
         defaultUser: apiDefaultUser,
         ...(userData ? { userData } : {}),
