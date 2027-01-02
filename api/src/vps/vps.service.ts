@@ -24,7 +24,7 @@ import { logger } from '../telemetry';
 
 const SUSPENDED_TERMINATE_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
 const REMOTE_LIST_SYNC_TTL_MS = 12_000;
-export const VPS_BACKUP_ADDON_PRICE_CENTS = 100; // $1.00 USD / month per Cloud VPS
+export const VPS_BACKUP_ADDON_PRICE_CENTS = 1100; // $11.00 USD / month per Cloud VPS
 
 export interface CreateVpsPlanPayload {
   code: string;
@@ -1002,7 +1002,7 @@ export class VpsService {
     };
   }
 
-  // ───────────────────────── Automated Cloud VPS Backup Add-on ($1/mo) ─────────────────────────
+  // ───────────────────────── Automated Cloud VPS Backup Add-on ($11/mo) ─────────────────────────
 
   async createPayPalOrderForBackupAddon(params: {
     organizationId: string;
@@ -1183,7 +1183,7 @@ export class VpsService {
         userId: actorId ?? vps.createdById ?? undefined,
         type: 'vps.backup.activated',
         title: `Automated Cloud Backup activated for "${vps.label}"`,
-        body: `Your $1.00/mo Automated Cloud Backup subscription is active and listed in Active Subscriptions.`,
+        body: `Your $11.00/mo Automated Cloud Backup subscription is active and listed in Active Subscriptions.`,
         metadata: { vpsId: vps.id, href: '/dashboard/backups' },
         sendEmail: false,
       })
@@ -1192,7 +1192,7 @@ export class VpsService {
     void this.notifyAdminsInApp({
       type: 'admin.vps.backup',
       title: `Backup Add-on Purchased: ${vps.label}`,
-      body: `${vps.organization.name} activated Automated Cloud Backup ($1.00/mo) on "${vps.label}".`,
+      body: `${vps.organization.name} activated Automated Cloud Backup ($11.00/mo) on "${vps.label}".`,
       metadata: { vpsId: vps.id, href: '/admin/vps' },
     }).catch(() => {});
 
@@ -1362,7 +1362,7 @@ export class VpsService {
         userId: params.actorId,
         type: 'vps.backup.activated',
         title: `Automated Cloud Backup activated for "${vps.label}"`,
-        body: `Charged $1.00 USD on card ending in ${pm.last4}. Your Cloud Backup subscription is now active.`,
+        body: `Charged $11.00 USD on card ending in ${pm.last4}. Your Cloud Backup subscription is now active.`,
         metadata: { vpsId: vps.id, href: '/dashboard/backups' },
         sendEmail: false,
       })
@@ -1371,7 +1371,7 @@ export class VpsService {
     void this.notifyAdminsInApp({
       type: 'admin.vps.backup',
       title: `Backup Add-on Purchased: ${vps.label}`,
-      body: `${vps.organization.name} activated Automated Cloud Backup ($1.00/mo) on "${vps.label}".`,
+      body: `${vps.organization.name} activated Automated Cloud Backup ($11.00/mo) on "${vps.label}".`,
       metadata: { vpsId: vps.id, href: '/admin/vps' },
     }).catch(() => {});
 
@@ -2416,7 +2416,7 @@ export class VpsService {
       }
     }
 
-    // 4. End scheduled Backup Add-on cancellations & auto-renew active $1/mo Backup Add-ons
+    // 4. End scheduled Backup Add-on cancellations & auto-renew active $11/mo Backup Add-ons
     await this.prisma.vpsInstance.updateMany({
       where: {
         ...(organizationId ? { organizationId } : {}),
