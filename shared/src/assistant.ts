@@ -154,10 +154,10 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     answer:
       'Database Orbit offers high-performance **Cloud VPS** tiers billed transparently in **USD/month** with dedicated IPv4 and full Linux SSH or licensed Windows Server RDP access:\n\n' +
       '- **Cloud Core 4 — $22/mo Linux · $39/mo Windows**: 4 CPU Cores · 8 GB RAM · 80 GB SSD · 200 Mbps Unmetered\n' +
-      '- **Cloud Core 14 — $60/mo Linux · $89/mo Windows**: 14 CPU Cores · 14 GB RAM · 1,200 GB SSD · 300 Mbps Unmetered\n' +
-      '- **Cloud Core 16 — $72/mo Linux · $119/mo Windows**: 16 CPU Cores · 40 GB RAM · 1,200 GB SSD · 500 Mbps Unmetered\n' +
-      '- **Cloud Pro 16 — $80/mo Linux · $149/mo Windows**: 16 CPU Cores · 60 GB RAM · 1,800 GB SSD · 750 Mbps Unmetered\n' +
-      '- **Cloud Ultra 16 — $87/mo Linux · $165/mo Windows**: 16 CPU Cores · 64 GB RAM · 1,800 GB SSD · 900 Mbps Unmetered\n\n' +
+      '- **Cloud Core 14 — $60/mo Linux · $89/mo Windows**: 14 CPU Cores · 14 GB RAM · 1200 GB SSD · 300 Mbps Unmetered\n' +
+      '- **Cloud Core 16 — $72/mo Linux · $119/mo Windows**: 16 CPU Cores · 40 GB RAM · 1200 GB SSD · 500 Mbps Unmetered\n' +
+      '- **Cloud Pro 16 — $80/mo Linux · $149/mo Windows**: 16 CPU Cores · 60 GB RAM · 1800 GB SSD · 750 Mbps Unmetered\n' +
+      '- **Cloud Ultra 16 — $87/mo Linux · $165/mo Windows**: 16 CPU Cores · 64 GB RAM · 1800 GB SSD · 900 Mbps Unmetered\n\n' +
       'Windows Server plans include full Microsoft Windows Server licensing with Administrator RDP access. Need custom hardware specs or a tailored monthly quote? Click **Contact Sales** or ask me to connect you with a human specialist.',
     sources: [
       { title: 'Cloud VPS Catalogue', href: '/vps' },
@@ -323,13 +323,13 @@ export const BUILTIN_TRAINING_DOCS: AssistantDoc[] = [
     ],
     answer:
       'Once your server status turns **Running (`ACTIVE`)** in `/dashboard/vps`, click your server and press **Reveal Credentials** to view your AES-256-GCM encrypted password:\n\n' +
-      '- **Linux Servers (SSH on Port `22`):** Open Terminal, PowerShell, or PuTTY and run `ssh root@<YOUR_SERVER_IP>`, then enter your revealed password.\n' +
-      '- **Windows Server (RDP on Port `3389`):** Open **Remote Desktop Connection** (`mstsc` on Windows or Windows App on macOS), enter `<YOUR_SERVER_IP>:3389`, sign in with username `admin` (or `Administrator` as shown in your credentials panel), and paste your revealed password.\n\n' +
+      '- **Linux Servers (SSH on Port `22`):** Open Terminal, PowerShell, or PuTTY and run `ssh admin@<YOUR_SERVER_IP>` (or your custom username), then enter your revealed password.\n' +
+      '- **Windows Server (RDP on Port `3389`):** Open **Remote Desktop Connection** (`mstsc` on Windows or Windows App on macOS), enter `<YOUR_SERVER_IP>:3389`, sign in with username `admin` (or the custom username shown in your credentials panel), and paste your revealed password.\n\n' +
       'For best security, we recommend changing your server password after your first login.',
     codeSnippet: {
       label: 'Connect to Linux VPS via SSH',
       language: 'bash',
-      code: 'ssh root@YOUR_SERVER_IP',
+      code: 'ssh admin@YOUR_SERVER_IP',
     },
     sources: [
       { title: 'My Cloud VPS Servers', href: '/dashboard/vps' },

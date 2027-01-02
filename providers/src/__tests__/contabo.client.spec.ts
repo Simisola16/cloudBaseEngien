@@ -143,13 +143,13 @@ describe('ContaboClient', () => {
     });
     expect(created.instanceId).toBe('123456');
     expect(created.mainIp).toBe('198.51.100.77');
-    expect(created.defaultUser).toBe('administrator');
+    expect(created.defaultUser).toBe('admin');
     expect(created.generatedPassword && created.generatedPassword.length >= 16).toBe(true);
     const createCall = calls.find((c) => c.url.endsWith('/compute/instances') && c.method === 'POST');
-    expect(createCall?.body?.defaultUser).toBe('root');
+    expect(createCall?.body?.defaultUser).toBe('admin');
     expect(createCall?.body?.userData).toContain('Database Orbit Cloud');
     expect(createCall?.body?.userData).toContain('hostname: client-web-01');
-    expect(createCall?.body?.userData).toContain('useradd -m -s /bin/bash administrator');
+    expect(createCall?.body?.userData).toContain('PasswordAuthentication yes');
     expect(createCall?.body?.userData).toContain('/etc/motd');
 
     const polled = await client.getInstance('123456');
@@ -168,11 +168,15 @@ describe('ContaboClient', () => {
     });
     expect(reinstalled.generatedPassword).toBe('MyCustom!Password99');
     expect(reinstalled.defaultUser).toBe('devops_user');
+    const reinstallCall = calls.find((c) => c.url.endsWith('/compute/instances/123456') && c.method === 'PUT');
+    expect(reinstallCall?.body?.defaultUser).toBe('root');
+    expect(reinstallCall?.body?.userData).toContain('useradd -m -s /bin/bash devops_user');
     const lastSecretCall = [...calls].reverse().find((c) => c.url.endsWith('/secrets') && c.method === 'POST');
     expect(lastSecretCall?.body?.value).toBe('MyCustom!Password99');
 
     expect(validateVpsRootPassword('short')).toContain('at least 10');
     expect(validateVpsRootPassword('MyCustom!Password99')).toBeNull();
+    expect(validateVpsUsername('admin')).toBeNull();
     expect(validateVpsUsername('administrator')).toBeNull();
     expect(validateVpsUsername('devops_user')).toBeNull();
     expect(validateVpsUsername('1bad')).toContain('start with a letter');

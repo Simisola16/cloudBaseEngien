@@ -252,11 +252,12 @@ export function buildWhiteLabelLinuxUserData(
       const b64 = Buffer.from(`${normalizedUser}:${password}\n`, 'utf8').toString('base64');
       runcmdLines.push(`  - printf '%s' '${b64}' | base64 -d | chpasswd`);
     }
-    runcmdLines.push(
-      `  - sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config 2>/dev/null || true`,
-      '  - systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true',
-    );
   }
+
+  runcmdLines.push(
+    `  - sed -i 's/^#\\?PasswordAuthentication.*/PasswordAuthentication yes/' /etc/ssh/sshd_config 2>/dev/null || true`,
+    '  - systemctl reload ssh 2>/dev/null || systemctl reload sshd 2>/dev/null || true',
+  );
 
   return [
     '#cloud-config',
@@ -326,7 +327,7 @@ const RESERVED_VPS_USERNAMES = new Set([
 ]);
 
 /**
- * Validates a customer-chosen VPS login username (default: "administrator").
+ * Validates a customer-chosen VPS login username (default: "admin").
  * Returns null if valid, or a clear user-facing error message otherwise.
  */
 export function validateVpsUsername(raw: string): string | null {
@@ -749,7 +750,7 @@ export class ContaboClient {
       password = generateStrongVpsPassword();
     }
 
-    const chosenUsername = (params.adminUsername || 'administrator').trim().toLowerCase();
+    const chosenUsername = (params.adminUsername || 'admin').trim().toLowerCase();
     const userErr = validateVpsUsername(chosenUsername);
     if (userErr) {
       throw new ContaboApiError('INVALID_USERNAME', userErr, 400, false);
@@ -757,7 +758,7 @@ export class ContaboClient {
 
     const secretId = await this.createPasswordSecret(`do-vps-${Date.now().toString(36)}`, password);
     // Contabo API strictly allows defaultUser: 'root' | 'admin' (Linux) or 'administrator' | 'admin' (Windows).
-    // Any other customer-chosen username (including 'administrator' on Linux) is provisioned via userData.
+    // Any other customer-chosen username (besides 'root'/'admin' on Linux, or 'administrator'/'admin' on Windows) is provisioned via userData.
     const apiDefaultUser =
       params.osFamily === 'WINDOWS'
         ? chosenUsername === 'admin'
@@ -855,7 +856,7 @@ export class ContaboClient {
       password = generateStrongVpsPassword();
     }
 
-    const chosenUsername = (params.adminUsername || 'administrator').trim().toLowerCase();
+    const chosenUsername = (params.adminUsername || 'admin').trim().toLowerCase();
     const userErr = validateVpsUsername(chosenUsername);
     if (userErr) {
       throw new ContaboApiError('INVALID_USERNAME', userErr, 400, false);

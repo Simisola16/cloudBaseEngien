@@ -170,7 +170,7 @@ export class VpsService {
         name: row.regionName,
       },
       mainIp: row.mainIp ?? null,
-      adminUsername: row.adminUsername ?? 'administrator',
+      adminUsername: row.adminUsername ?? 'admin',
       connectPort: row.connectPort ?? (row.osFamily === 'WINDOWS' ? 3389 : 22),
       priceCents: row.priceCents,
       monthlyPriceCents: row.interval === 'ANNUAL' ? Math.round(row.priceCents / 12) : row.priceCents,
@@ -383,7 +383,7 @@ export class VpsService {
 
     const chosenUsername = params.username?.trim()
       ? params.username.trim().toLowerCase()
-      : 'administrator';
+      : 'admin';
     const userErr = validateVpsUsername(chosenUsername);
     if (userErr) {
       throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
@@ -527,7 +527,7 @@ export class VpsService {
     const cleanLabel = sanitizePlainText(params.label ?? '', 60) || `${plan.name} (${regionDef.code.toUpperCase()})`;
     const hostname = toSafeHostname(cleanLabel);
 
-    const chosenUsername = params.username?.trim() ? params.username.trim().toLowerCase() : 'administrator';
+    const chosenUsername = params.username?.trim() ? params.username.trim().toLowerCase() : 'admin';
     const userErr = validateVpsUsername(chosenUsername);
     if (userErr) {
       throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
@@ -1480,13 +1480,13 @@ export class VpsService {
         displayName: `do-${vps.id.slice(-8)}-${vps.label}`.slice(0, 64),
         hostname: vps.hostname,
         osFamily: vps.osFamily,
-        adminUsername: vps.adminUsername || 'administrator',
+        adminUsername: vps.adminUsername || 'admin',
         ...(chosenRootPassword ? { rootPassword: chosenRootPassword } : {}),
       });
 
       const upstreamId = remote.instanceId;
       const resolvedIp = remote.mainIp ?? vps.mainIp;
-      const resolvedUsername = remote.defaultUser || vps.adminUsername || 'administrator';
+      const resolvedUsername = remote.defaultUser || vps.adminUsername || 'admin';
       let encryptedPassword: string | null = vps.encryptedPassword;
       if (remote.generatedPassword) {
         encryptedPassword = this.appConfig.cipher.encryptJson({ password: remote.generatedPassword });
@@ -1633,7 +1633,7 @@ export class VpsService {
           osFamily: vps.osFamily,
           regionName: vps.regionName,
           mainIp: vps.mainIp,
-          username: vps.adminUsername || (vps.osFamily === 'WINDOWS' ? 'Administrator' : 'root'),
+          username: vps.adminUsername || 'admin',
           connectPort: vps.connectPort,
         })
         .catch(() => {});
@@ -1800,7 +1800,7 @@ export class VpsService {
       }
     }
 
-    const username = vps.adminUsername || (vps.osFamily === 'WINDOWS' ? 'Administrator' : 'root');
+    const username = vps.adminUsername || 'admin';
     const port = vps.connectPort || (vps.osFamily === 'WINDOWS' ? 3389 : 22);
     const protocol: 'SSH' | 'RDP' = vps.osFamily === 'WINDOWS' ? 'RDP' : 'SSH';
     const host = vps.mainIp ?? null;
@@ -1870,7 +1870,7 @@ export class VpsService {
       } else if (params.action === 'reinstall') {
         const chosenUsername = params.username?.trim()
           ? params.username.trim().toLowerCase()
-          : (vps.adminUsername || 'administrator').toLowerCase();
+          : (vps.adminUsername || 'admin').toLowerCase();
         const userErr = validateVpsUsername(chosenUsername);
         if (userErr) {
           throw new AppError('VALIDATION_FAILED', userErr, HttpStatus.BAD_REQUEST);
