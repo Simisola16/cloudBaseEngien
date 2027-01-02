@@ -3,6 +3,7 @@ import {
   ContaboClient,
   mapPlanToContaboProductId,
   mapRegionToContabo,
+  resolveCatalogRegionFromContabo,
   validateVpsRootPassword,
   validateVpsUsername,
 } from '../adapters/contabo.client';
@@ -27,6 +28,15 @@ describe('ContaboClient', () => {
     expect(mapRegionToContabo('ewr')).toBe('US-east');
     expect(mapRegionToContabo('lhr')).toBe('UK');
     expect(mapRegionToContabo('EU')).toBe('EU');
+
+    expect(resolveCatalogRegionFromContabo('UK', 'United Kingdom')).toEqual({
+      code: 'UK',
+      name: 'United Kingdom (London)',
+    });
+    expect(resolveCatalogRegionFromContabo('IND', 'Asia (India)')).toEqual({
+      code: 'IND',
+      name: 'Asia (India)',
+    });
 
     expect(mapPlanToContaboProductId('V154')).toBe('V154');
     expect(mapPlanToContaboProductId('vc2-4c-8gb')).toBe('V153');
@@ -214,5 +224,51 @@ describe('ContaboClient', () => {
     expect((await client.resolveImageId('alma-9')).imageId).toBe('clean-alma9');
     expect((await client.resolveImageId('windows-2022')).imageId).toBe('clean-win22');
     expect((await client.resolveImageId('windows-2025')).imageId).toBe('clean-win25');
+  });
+
+  it('lists all remote instances with regionName and updated IP', async () => {
+    const fetchFn = jest.fn(async (input: any) => {
+      const url = String(input);
+      if (url.includes('openid-connect/token')) {
+        return mockResponse(200, { access_token: 'ctb-token', expires_in: 300 });
+      }
+      if (url.includes('/compute/instances?size=100&page=1')) {
+        return mockResponse(200, {
+          _pagination: { totalPages: 1 },
+          data: [
+            {
+              instanceId: 203897619,
+              name: 'vmi3897619',
+              productId: 'V154',
+              region: 'UK',
+              regionName: 'United Kingdom',
+              imageId: 'img-ubuntu-24',
+              status: 'running',
+              ipConfig: { v4: { ip: '85.190.236.27' } },
+              defaultUser: 'root',
+            },
+          ],
+        });
+      }
+      return mockResponse(200, { data: [] });
+    });
+
+    const client = new ContaboClient({
+      clientId: 'cid',
+      clientSecret: 'csec',
+      apiUser: 'ops@example.com',
+      apiPassword: 'apipassword',
+      fetchFn: fetchFn as unknown as typeof fetch,
+    });
+
+    const instances = await client.listInstances();
+    expect(instances).toHaveLength(1);
+    expect(instances[0]).toMatchObject({
+      instanceId: '203897619',
+      region: 'UK',
+      regionName: 'United Kingdom',
+      mainIp: '85.190.236.27',
+      status: 'running',
+    });
   });
 });

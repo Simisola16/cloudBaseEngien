@@ -186,6 +186,26 @@ export function mapRegionToContabo(regionCode: string): string {
   return REGION_TO_CONTABO[key] ?? 'EU';
 }
 
+export function resolveCatalogRegionFromContabo(
+  rawRegion: string,
+  fallbackName?: string | null,
+): { code: string; name: string } {
+  const trimmed = rawRegion.trim();
+  const key = trimmed.toLowerCase();
+  const canonicalCode = REGION_TO_CONTABO[key] ?? trimmed;
+  const match = CONTABO_VPS_REGIONS.find(
+    (r) => r.code.toLowerCase() === key || r.code.toLowerCase() === canonicalCode.toLowerCase(),
+  );
+  if (match) {
+    return { code: match.code, name: match.name };
+  }
+  const cleanFallback = fallbackName?.trim();
+  return {
+    code: trimmed || 'EU',
+    name: cleanFallback || trimmed || 'European Union (Germany)',
+  };
+}
+
 export function mapPlanToContaboProductId(planIdOrSlug: string, vcpu?: number): string {
   const trimmed = planIdOrSlug.trim();
   if (/^V\d+$/i.test(trimmed)) return trimmed.toUpperCase();
@@ -394,6 +414,7 @@ export interface ContaboRemoteInstance {
   displayName: string;
   productId: string;
   region: string;
+  regionName?: string | null;
   imageId: string;
   status: string; // 'running' | 'stopped' | 'provisioning' | 'installing' | 'error' | 'unknown'
   mainIp: string | null;
@@ -593,11 +614,13 @@ export class ContaboClient {
   private normalizeInstance(raw: Record<string, any>, generatedPassword?: string | null): ContaboRemoteInstance {
     const v4 = raw.ipConfig?.v4?.ip;
     const ip = typeof v4 === 'string' && v4 !== '0.0.0.0' && v4.trim() ? v4.trim() : null;
+    const rawRegionName = typeof raw.regionName === 'string' && raw.regionName.trim() ? raw.regionName.trim() : null;
     return {
       instanceId: String(raw.instanceId ?? raw.id ?? ''),
       displayName: String(raw.displayName ?? raw.name ?? ''),
       productId: String(raw.productId ?? ''),
-      region: String(raw.region ?? ''),
+      region: String(raw.region ?? '').trim(),
+      regionName: rawRegionName,
       imageId: String(raw.imageId ?? ''),
       status: String(raw.status ?? 'provisioning').toLowerCase(),
       mainIp: ip,
@@ -781,6 +804,24 @@ export class ContaboClient {
       throw new ContaboApiError('CONTABO_NOT_FOUND', 'Server instance was not found on Contabo.', 404, false);
     }
     return this.normalizeInstance(first);
+  }
+
+  async listInstances(): Promise<ContaboRemoteInstance[]> {
+    const items: ContaboRemoteInstance[] = [];
+    for (let page = 1; page <= 20; page++) {
+      const res = await this.request<{
+        data?: Array<Record<string, any>>;
+        _pagination?: { totalPages?: number };
+      }>(`/compute/instances?size=100&page=${page}`);
+      for (const raw of Array.isArray(res.data) ? res.data : []) {
+        if (raw?.instanceId) {
+          items.push(this.normalizeInstance(raw));
+        }
+      }
+      const totalPages = Number(res._pagination?.totalPages ?? 1);
+      if (!Number.isFinite(totalPages) || page >= totalPages) break;
+    }
+    return items;
   }
 
   async startInstance(instanceId: string): Promise<void> {

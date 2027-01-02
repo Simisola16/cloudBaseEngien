@@ -3,10 +3,12 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { billingIntervalDurationMs, dunningAction, ledgerKey } from '@cloudbase/billing';
 import {
   CONTABO_VPS_REGIONS,
+  type ContaboRemoteInstance,
   ContaboApiError,
   CURATED_VPS_OPERATING_SYSTEMS,
   mapPlanToContaboProductId,
   mapRegionToContabo,
+  resolveCatalogRegionFromContabo,
   validateVpsRootPassword,
   validateVpsUsername,
 } from '@cloudbase/providers';
@@ -21,6 +23,7 @@ import { BillingService } from '../billing/billing.service';
 import { logger } from '../telemetry';
 
 const SUSPENDED_TERMINATE_GRACE_MS = 14 * 24 * 60 * 60 * 1000;
+const REMOTE_LIST_SYNC_TTL_MS = 12_000;
 export const VPS_BACKUP_ADDON_PRICE_CENTS = 100; // $1.00 USD / month per Cloud VPS
 
 export interface CreateVpsPlanPayload {
@@ -88,6 +91,9 @@ function sanitizeClientFacingError(raw: string): string {
 
 @Injectable()
 export class VpsService {
+  private remoteListCache: { fetchedAt: number; byId: Map<string, ContaboRemoteInstance> } | null = null;
+  private remoteListInFlight: Promise<Map<string, ContaboRemoteInstance>> | null = null;
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly appConfig: AppConfigService,
@@ -302,13 +308,7 @@ export class VpsService {
       take: 100,
     });
 
-    const synced = await Promise.all(
-      rows.map((row) =>
-        (row.status === 'PROVISIONING' || row.status === 'REINSTALLING') && row.contaboInstanceId
-          ? this.syncTransitioningInstance(row)
-          : Promise.resolve(row),
-      ),
-    );
+    const synced = await this.syncInstancesFromContabo(rows);
     return synced.map((r) => this.serializeInstance(r));
   }
 
@@ -320,10 +320,7 @@ export class VpsService {
     if (!row) {
       throw new AppError('NOT_FOUND', 'Virtual server not found.', HttpStatus.NOT_FOUND);
     }
-    const synced =
-      (row.status === 'PROVISIONING' || row.status === 'REINSTALLING') && row.contaboInstanceId
-        ? await this.syncTransitioningInstance(row)
-        : row;
+    const synced = await this.syncSingleInstanceFromContabo(row);
     return this.serializeInstance(synced);
   }
 
@@ -1643,48 +1640,140 @@ export class VpsService {
     }
   }
 
-  private async syncTransitioningInstance(row: any) {
-    const instanceId = this.parseContaboInstanceId(row.contaboInstanceId);
-    if (!instanceId || !this.appConfig.contabo.isConfigured) return row;
-    try {
-      const wasProvisioning = row.status === 'PROVISIONING';
-      const remote = await this.appConfig.contabo.getInstance(instanceId);
-      const nextIp: string | null = remote.mainIp ?? row.mainIp;
-      const ready = (remote.status === 'running' || remote.status === 'stopped') && Boolean(nextIp);
-      const isStopped = remote.status === 'stopped';
+  private shouldSyncFromContabo(row: { contaboInstanceId?: string | null; status: string }): boolean {
+    return Boolean(
+      row.contaboInstanceId &&
+        row.status !== 'CANCELED' &&
+        row.status !== 'PENDING_PAYMENT' &&
+        row.status !== 'FAILED',
+    );
+  }
 
-      if (ready) {
-        const nextStatus = isStopped ? 'STOPPED' : 'ACTIVE';
-        const updated = await this.prisma.vpsInstance.update({
-          where: { id: row.id },
-          data: {
-            status: nextStatus,
-            mainIp: nextIp,
-            statusMessage: nextStatus === 'ACTIVE' ? 'Server is active and ready for connections.' : 'Server is powered off.',
-          },
-          include: {
-            plan: true,
-            organization: { include: { owner: { select: { id: true, email: true } } } },
-          },
-        });
-        if (wasProvisioning && nextStatus === 'ACTIVE') {
-          await this.notifyClientServerReady(updated, updated.organization);
+  private async getRemoteInstanceMap(): Promise<Map<string, ContaboRemoteInstance>> {
+    if (this.remoteListCache && Date.now() - this.remoteListCache.fetchedAt < REMOTE_LIST_SYNC_TTL_MS) {
+      return this.remoteListCache.byId;
+    }
+    if (this.remoteListInFlight) {
+      return this.remoteListInFlight;
+    }
+    this.remoteListInFlight = (async () => {
+      const items = await this.appConfig.contabo.listInstances();
+      const byId = new Map<string, ContaboRemoteInstance>();
+      for (const item of items) {
+        if (item.instanceId) {
+          byId.set(item.instanceId, item);
         }
-        return updated;
       }
+      this.remoteListCache = { fetchedAt: Date.now(), byId };
+      return byId;
+    })().finally(() => {
+      this.remoteListInFlight = null;
+    });
+    return this.remoteListInFlight;
+  }
 
-      if (nextIp !== row.mainIp) {
-        return await this.prisma.vpsInstance.update({
-          where: { id: row.id },
-          data: { mainIp: nextIp },
-          include: { plan: true },
-        });
+  private async applyRemoteContaboState(row: any, remote: ContaboRemoteInstance) {
+    const nextIp: string | null = remote.mainIp ?? row.mainIp ?? null;
+    const nextRegion = remote.region
+      ? resolveCatalogRegionFromContabo(remote.region, remote.regionName)
+      : null;
+    const canUpdateStatus =
+      row.status === 'PROVISIONING' ||
+      row.status === 'REINSTALLING' ||
+      row.status === 'ACTIVE' ||
+      row.status === 'STOPPED';
+    const remoteReady = (remote.status === 'running' || remote.status === 'stopped') && Boolean(nextIp);
+    const wasProvisioning = row.status === 'PROVISIONING';
+
+    const updateData: Record<string, unknown> = {};
+    if (nextIp !== (row.mainIp ?? null)) {
+      updateData.mainIp = nextIp;
+    }
+    if (nextRegion && (nextRegion.code !== row.regionCode || nextRegion.name !== row.regionName)) {
+      updateData.regionCode = nextRegion.code;
+      updateData.regionName = nextRegion.name;
+    }
+
+    let resolvedStatus = row.status;
+    if (canUpdateStatus && remoteReady) {
+      const nextStatus = remote.status === 'stopped' ? 'STOPPED' : 'ACTIVE';
+      if (nextStatus !== row.status) {
+        updateData.status = nextStatus;
+        updateData.statusMessage =
+          nextStatus === 'ACTIVE'
+            ? 'Server is active and ready for connections.'
+            : 'Server is powered off.';
+        resolvedStatus = nextStatus;
       }
+    }
+
+    if (Object.keys(updateData).length === 0) {
       return row;
+    }
+
+    const updated = await this.prisma.vpsInstance.update({
+      where: { id: row.id },
+      data: updateData,
+      include: {
+        plan: true,
+        organization: {
+          select: {
+            id: true,
+            name: true,
+            billingEmail: true,
+            owner: { select: { id: true, name: true, email: true } },
+          },
+        },
+      },
+    });
+    if (wasProvisioning && resolvedStatus === 'ACTIVE') {
+      await this.notifyClientServerReady(updated, updated.organization);
+    }
+    return updated;
+  }
+
+  private async syncSingleInstanceFromContabo(row: any) {
+    const instanceId = this.parseContaboInstanceId(row.contaboInstanceId);
+    if (!instanceId || !this.appConfig.contabo.isConfigured || !this.shouldSyncFromContabo(row)) {
+      return row;
+    }
+    try {
+      const remote = await this.appConfig.contabo.getInstance(instanceId);
+      if (this.remoteListCache) {
+        this.remoteListCache.byId.set(instanceId, remote);
+      }
+      return await this.applyRemoteContaboState(row, remote);
     } catch (err) {
       logger.warn({ vpsId: row.id, err: (err as Error).message }, 'Failed syncing VPS instance state');
       return row;
     }
+  }
+
+  private async syncInstancesFromContabo(rows: any[]) {
+    if (!this.appConfig.contabo.isConfigured || !rows.some((r) => this.shouldSyncFromContabo(r))) {
+      return rows;
+    }
+    let byId: Map<string, ContaboRemoteInstance>;
+    try {
+      byId = await this.getRemoteInstanceMap();
+    } catch (err) {
+      logger.warn({ err: (err as Error).message }, 'Failed batch syncing VPS instances from Contabo');
+      return rows;
+    }
+    return Promise.all(
+      rows.map(async (row) => {
+        const instanceId = this.parseContaboInstanceId(row.contaboInstanceId);
+        if (!instanceId || !this.shouldSyncFromContabo(row)) return row;
+        const remote = byId.get(instanceId);
+        if (!remote) return row;
+        try {
+          return await this.applyRemoteContaboState(row, remote);
+        } catch (err) {
+          logger.warn({ vpsId: row.id, err: (err as Error).message }, 'Failed updating synced VPS row');
+          return row;
+        }
+      }),
+    );
   }
 
   // ───────────────────────── Credentials & Power Controls ─────────────────────────
@@ -1829,6 +1918,8 @@ export class VpsService {
       data: { status: nextStatus, statusMessage, encryptedPassword, adminUsername: nextAdminUsername },
       include: { plan: true },
     });
+
+    this.remoteListCache = null;
 
     await this.audit.log({
       actorId: params.actorId,
@@ -2536,7 +2627,8 @@ export class VpsService {
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
-    return rows.map((r) => this.serializeAdminInstance(r));
+    const synced = await this.syncInstancesFromContabo(rows);
+    return synced.map((r) => this.serializeAdminInstance(r));
   }
 
   async performAdminAction(params: {
@@ -2618,6 +2710,8 @@ export class VpsService {
     } else {
       throw new AppError('VALIDATION_FAILED', `Unsupported admin action "${params.action}".`, HttpStatus.BAD_REQUEST);
     }
+
+    this.remoteListCache = null;
 
     await this.audit.log({
       actorId: params.actorId,
